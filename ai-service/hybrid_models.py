@@ -7,6 +7,7 @@ import joblib
 from fastapi import HTTPException
 
 from features import NAMES, SCHEMA
+from thresholds import model_threshold
 
 SELECTION = Path(__file__).resolve().parent/'artifacts'/'hybrid-selection.joblib'
 lock = threading.RLock()
@@ -19,6 +20,10 @@ def validate(bundle):
     if (metadata.get('featureSchemaVersion') != SCHEMA or metadata.get('featureNames') != NAMES
             or not metadata.get('modelVersion') or not hasattr(bundle.get('model'), 'predict_proba')):
         raise HTTPException(409, 'Mô hình không tương thích với đặc trưng giao dịch VND.')
+    try:
+        model_threshold(metadata)
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise HTTPException(409, 'Mô hình thiếu ngưỡng validation hợp lệ. Cần chọn mô hình khác hoặc huấn luyện lại offline.') from exc
     return bundle
 
 

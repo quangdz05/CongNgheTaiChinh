@@ -30,41 +30,27 @@ public sealed class DetectionService(IFraudRepository store, IAiClient ai, IPiiH
                 return await ViewAsync(existing, ct);
             }
             var p = await store.PolicyAsync(ct);
+            if (p.AnalysisStrategy != "RiskSignals")
+                throw new ConflictException("Chính sách hiện tại còn dùng chấm điểm cũ. Admin cần chuyển sang RiskSignals trước khi tạo giao dịch mới.");
             var tx = new Transaction { Id = id, UserId = req.UserId.Trim(), Amount = req.Amount, Currency = req.Currency, Merchant = req.Merchant, Category = req.Category, Country = req.Country, DeviceHash = hasher.Hash(req.DeviceId), IpHash = hasher.Hash(canonicalIp), Timestamp = timestamp };
             var history = await store.HistoryAsync(timestamp, userId, deviceHash, ipHash, ct);
             var features = FeatureBuilder.Build(tx, history);
-            var matches = p.AnalysisStrategy == "RiskSignals" ? new List<RuleMatch>() : RuleEngine.Evaluate(features, p);
-            var ruleScore = matches.Count == 0 ? 0 : matches.Max(r => r.Score);
+            var rules = RiskSignalAnalyzer.Analyze(tx, history, features, p);
             AiPrediction? prediction = null;
             if (req.Mode == "Hybrid")
+            {
                 prediction = await ai.PredictAsync(id, features, ct);
-            double score;
-            string decision;
-            List<RiskFinding> findings = [];
-            if (p.AnalysisStrategy == "RiskSignals")
-            {
-                findings = RiskSignalAnalyzer.WithModel(RiskSignalAnalyzer.Analyze(tx, history, features, p), prediction, req.Mode, p);
-                decision = RiskSignalAnalyzer.Decision(findings);
-                // Compatibility numeric fields have no meaning for a signal assessment. Never blend scores.
-                ruleScore = 0;
-                score = 0;
-                matches = [];
+                if (prediction?.IsValid() != true) prediction = null;
             }
-            else
-            {
-                var critical = matches.Any(m => m.Critical);
-                score = prediction == null ? ruleScore : (1 - p.MlWeight) * ruleScore + p.MlWeight * prediction.Score;
-                if (critical) score = Math.Max(score, .95);
-                // Historical scoring is retained only for the explicitly selected legacy policy.
-                decision = RiskDecision.From(score, p, critical || ruleScore >= p.BlockThreshold);
-                if (req.Mode == "Hybrid" && prediction == null && decision == "ALLOW") decision = "REVIEW";
-            }
-            tx.Evaluation = new Evaluation { TransactionId = id, Mode = req.Mode, RuleScore = ruleScore, MlScore = prediction?.Score, FinalScore = Math.Round(score, 4), Decision = decision, AiStatus = req.Mode == "RulesOnly" ? "Disabled" : prediction == null ? "UnavailableReviewFallback" : "Available", ModelVersion = prediction?.ModelVersion, RuleVersion = p.Version, MatchesJson = JsonSerializer.Serialize(matches, Json), FeaturesJson = JsonSerializer.Serialize(features, Json), PolicyJson = JsonSerializer.Serialize(p, Json), LatencyMs = Math.Round(sw.Elapsed.TotalMilliseconds, 2) };
+            var findings = RiskSignalAnalyzer.WithModel(rules, prediction, req.Mode);
+            var decision = RiskSignalAnalyzer.Decision(findings);
+            tx.Evaluation = new Evaluation { TransactionId = id, Mode = req.Mode, RuleScore = 0, MlScore = prediction?.Score, FinalScore = 0, Decision = decision, AiStatus = req.Mode == "RulesOnly" ? "Disabled" : prediction == null ? "UnavailableReviewFallback" : "Available", ModelVersion = prediction?.ModelVersion, RuleVersion = p.Version, MatchesJson = "[]", FeaturesJson = JsonSerializer.Serialize(features, Json), PolicyJson = JsonSerializer.Serialize(p, Json), LatencyMs = Math.Round(sw.Elapsed.TotalMilliseconds, 2) };
+            tx.Evaluation.AiAssessmentJson = prediction == null ? null : JsonSerializer.Serialize(prediction, Json);
             tx.Evaluation.AnalysisStrategy = p.AnalysisStrategy;
             tx.Evaluation.RiskFindingsJson = JsonSerializer.Serialize(findings, Json);
             await store.AddAsync(tx, ct);
             return await ViewAsync(tx, ct);
         }
     }
-    public async Task<EvaluationView> ViewAsync(Transaction tx, CancellationToken ct) => new(tx.Id, tx.UserId, tx.Amount, tx.Currency, tx.Merchant, tx.Category, tx.Country, tx.DeviceHash, tx.IpHash, tx.Timestamp, tx.Evaluation.Mode, tx.Evaluation.AnalysisStrategy == "RiskSignals" ? null : tx.Evaluation.RuleScore, tx.Evaluation.MlScore, tx.Evaluation.AnalysisStrategy == "RiskSignals" ? null : tx.Evaluation.FinalScore, tx.Evaluation.Decision, tx.Evaluation.AiStatus, tx.Evaluation.ModelVersion, tx.Evaluation.RuleVersion, tx.Evaluation.LatencyMs, JsonSerializer.Deserialize<List<RuleMatch>>(tx.Evaluation.MatchesJson, Json)!, JsonSerializer.Deserialize<FeatureVector>(tx.Evaluation.FeaturesJson, Json)!, await store.ReviewsAsync(tx.Id, ct), tx.Evaluation.AnalysisStrategy, JsonSerializer.Deserialize<List<RiskFinding>>(tx.Evaluation.RiskFindingsJson, Json)!);
+    public async Task<EvaluationView> ViewAsync(Transaction tx, CancellationToken ct) => new(tx.Id, tx.UserId, tx.Amount, tx.Currency, tx.Merchant, tx.Category, tx.Country, tx.DeviceHash, tx.IpHash, tx.Timestamp, tx.Evaluation.Mode, tx.Evaluation.AnalysisStrategy == "RiskSignals" ? null : tx.Evaluation.RuleScore, tx.Evaluation.MlScore, tx.Evaluation.AnalysisStrategy == "RiskSignals" ? null : tx.Evaluation.FinalScore, tx.Evaluation.Decision, tx.Evaluation.AiStatus, tx.Evaluation.ModelVersion, tx.Evaluation.RuleVersion, tx.Evaluation.LatencyMs, JsonSerializer.Deserialize<List<RuleMatch>>(tx.Evaluation.MatchesJson, Json)!, JsonSerializer.Deserialize<FeatureVector>(tx.Evaluation.FeaturesJson, Json)!, await store.ReviewsAsync(tx.Id, ct), tx.Evaluation.AnalysisStrategy, JsonSerializer.Deserialize<List<RiskFinding>>(tx.Evaluation.RiskFindingsJson, Json)!, tx.Evaluation.AiAssessmentJson == null ? null : JsonSerializer.Deserialize<AiPrediction>(tx.Evaluation.AiAssessmentJson, Json));
 }

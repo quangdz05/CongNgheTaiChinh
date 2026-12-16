@@ -13,38 +13,36 @@ public sealed class CompareEvaluationQueryHandler(IFraudRepository repository, I
             return null;
         var f = JsonSerializer.Deserialize<FeatureVector>(tx.Evaluation.FeaturesJson, DetectionService.Json)!;
         var prediction = await ai.PredictAsync(tx.Id, f, ct);
+        if (prediction?.IsValid() != true) prediction = null;
         if (tx.Evaluation.AnalysisStrategy == "RiskSignals")
         {
             // Use immutable evidence and policy from the original assessment, never today's history.
             var savedPolicy = JsonSerializer.Deserialize<RulePolicy>(tx.Evaluation.PolicyJson, DetectionService.Json)!;
             var savedFindings = JsonSerializer.Deserialize<List<RiskFinding>>(tx.Evaluation.RiskFindingsJson, DetectionService.Json)!;
             var rules = savedFindings.Where(x => x.Source != "model").ToList();
-            var hybridFindings = RiskSignalAnalyzer.WithModel(rules, prediction, "Hybrid", savedPolicy);
+            var hybridFindings = RiskSignalAnalyzer.WithModel(rules, prediction, "Hybrid");
             return new { analysisStrategy = "RiskSignals", ruleScore = (double?)null,
                 ruleDecision = RiskSignalAnalyzer.Decision(rules), mlScore = prediction?.Score,
-                modelVersion = prediction?.ModelVersion, hybridScore = (double?)null,
+                modelVersion = prediction?.ModelVersion, aiAssessment = prediction, hybridScore = (double?)null,
                 hybridDecision = RiskSignalAnalyzer.Decision(hybridFindings), riskFindings = hybridFindings,
                 aiStatus = prediction == null ? "Unavailable" : "Available", policyVersion = savedPolicy.Version,
-                note = "Dấu hiệu và chính sách gốc đã lưu; chạy lại AI trên đặc trưng gốc. Hybrid chuyển REVIEW nếu luật hoặc AI yêu cầu; không cộng điểm, không sửa kết quả đã lưu." };
+                note = "Dấu hiệu và chính sách gốc đã lưu; chạy lại AI trên đặc trưng gốc với mô hình và ngưỡng validation hiện tại. Hybrid chuyển REVIEW nếu luật hoặc AI yêu cầu; không cộng điểm, không sửa kết quả đã lưu." };
         }
-        var p = await repository.PolicyAsync(ct);
-        var matches = RuleEngine.Evaluate(f, p);
-        var rule = matches.Count == 0 ? 0 : matches.Max(m => m.Score);
-        var hybrid = prediction == null ? (double?)null : (1 - p.MlWeight) * rule + p.MlWeight * prediction.Score;
-        var critical = matches.Any(m => m.Critical);
-        if (critical && hybrid.HasValue)
-            hybrid = Math.Max(hybrid.Value, .95);
         return new
         {
-            ruleScore = rule,
-            ruleDecision = RiskDecision.From(rule, p, critical),
+            analysisStrategy = "LegacyScore",
+            ruleScore = tx.Evaluation.RuleScore,
+            ruleDecision = (string?)null,
+            historicalDecision = tx.Evaluation.Decision,
+            historicalFinalScore = tx.Evaluation.FinalScore,
             mlScore = prediction?.Score,
             modelVersion = prediction?.ModelVersion,
-            hybridScore = hybrid,
-            hybridDecision = hybrid == null ? null : RiskDecision.From(hybrid.Value, p, critical || rule >= p.BlockThreshold),
+            aiAssessment = prediction,
+            hybridScore = (double?)null,
+            hybridDecision = (string?)null,
             aiStatus = prediction == null ? "Unavailable" : "Available",
-            policyVersion = p.Version,
-            note = "So sánh trên cùng đặc trưng đã lưu, dùng cấu hình hiện tại; không thêm giao dịch."
+            policyVersion = tx.Evaluation.RuleVersion,
+            note = "Giữ kết quả chấm điểm lịch sử; AI hiện tại chạy riêng trên đặc trưng đã lưu. Không tính lại điểm Hybrid cũ và không suy diễn dấu hiệu RiskSignals."
         };
     }
 }

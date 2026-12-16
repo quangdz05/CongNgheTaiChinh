@@ -311,6 +311,9 @@ namespace FraudDetectionService.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("FraudDetectionService.Domain.Evaluation", b =>
                 {
+                    b.Property<string>("AiAssessmentJson")
+                        .HasColumnType("TEXT");
+
                     b.Property<Guid>("TransactionId")
                         .HasColumnType("TEXT");
 

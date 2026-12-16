@@ -45,7 +45,7 @@ public sealed class DetectionTests
         var db = new FraudDbContext(new DbContextOptionsBuilder<FraudDbContext>().UseSqlite("Data Source=:memory:").Options);
         await db.Database.OpenConnectionAsync();
         await db.Database.EnsureCreatedAsync();
-        db.Policies.Add(new());
+        db.Policies.Add(new() { AnalysisStrategy = "RiskSignals" });
         await db.SaveChangesAsync();
         return db;
     }
@@ -54,7 +54,7 @@ public sealed class DetectionTests
     public async Task RulesOnlyNeverCallsAiAndPersistsNullScore()
     {
         await using var db = await Db();
-        var ai = new FakeAi(new(.9, "test", "1"));
+        var ai = new FakeAi(new(.9, "test", "1", .6, "validation_f1_unique_scores"));
         var svc = new DetectionService(new FraudRepository(db), ai, new PiiHasher("test"), new());
         var r = await svc.AnalyzeAsync(Request(), default);
         Assert.Equal(0, ai.Calls);
@@ -73,13 +73,17 @@ public sealed class DetectionTests
         Assert.Equal("UnavailableReviewFallback", r.AiStatus);
     }
     [Fact]
-    public async Task CriticalRuleCannotBeDilutedByModel()
+    public async Task RuleReviewStillCallsAiAndPersistsItsThreshold()
     {
         await using var db = await Db();
-        var svc = new DetectionService(new FraudRepository(db), new FakeAi(new(0, "test", "1")), new PiiHasher("test"), new());
+        var ai = new FakeAi(new(0, "test", "1", .6, "validation_f1_unique_scores"));
+        var svc = new DetectionService(new FraudRepository(db), ai, new PiiHasher("test"), new());
         var r = await svc.AnalyzeAsync(Request(mode: "Hybrid", amount: 300000000), default);
-        Assert.Equal("BLOCK", r.Decision);
-        Assert.True(r.FinalScore >= .95);
+        Assert.Equal("REVIEW", r.Decision);
+        Assert.Equal(1, ai.Calls);
+        Assert.Null(r.FinalScore);
+        Assert.Equal(.6, r.AiAssessment!.DecisionThreshold);
+        Assert.Equal(0, r.AiAssessment.Score);
     }
     [Fact]
     public async Task IdempotentReplayDoesNotAddHistoryAndConflictingReplayFails()

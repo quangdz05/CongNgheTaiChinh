@@ -18,6 +18,13 @@ export type Review = {
   reviewer: string;
   reviewedAt: string;
 };
+export type AiAssessment = {
+  score: number;
+  decisionThreshold: number;
+  thresholdMethod: string;
+  modelVersion: string;
+  featureSchemaVersion: string;
+};
 export type Evaluation = {
   id: string;
   userId: string;
@@ -36,6 +43,7 @@ export type Evaluation = {
   decision: string;
   aiStatus: string;
   modelVersion: string | null;
+  aiAssessment: AiAssessment | null;
   ruleVersion: number;
   latencyMs: number;
   matches: Match[];

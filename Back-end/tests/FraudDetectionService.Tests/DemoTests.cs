@@ -29,7 +29,7 @@ public sealed class DemoTests
         db.Users.AddRange(new AppUser { Id = 1, Username = "admin", Role = "Admin" },
             new AppUser { Id = 2, Username = "analyst-a", Role = "Analyst" },
             new AppUser { Id = 3, Username = "analyst-b", Role = "Analyst" });
-        db.Policies.Add(new RulePolicy());
+        db.Policies.Add(new RulePolicy { AnalysisStrategy = "RiskSignals" });
         await db.SaveChangesAsync();
         db.ChangeTracker.Clear();
     }

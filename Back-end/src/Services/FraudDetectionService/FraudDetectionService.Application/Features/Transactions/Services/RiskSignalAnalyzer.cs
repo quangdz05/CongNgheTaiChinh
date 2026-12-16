@@ -54,15 +54,15 @@ public static class RiskSignalAnalyzer
         return findings.Select(RiskRuleReferences.Annotate).ToList();
     }
 
-    public static List<RiskFinding> WithModel(IEnumerable<RiskFinding> rules, AiPrediction? prediction, string mode, RulePolicy p)
+    public static List<RiskFinding> WithModel(IEnumerable<RiskFinding> rules, AiPrediction? prediction, string mode)
     {
         var findings = rules.Where(f => f.Source != "model").ToList();
         if (mode != "Hybrid") return findings;
-        if (prediction == null)
+        if (prediction?.IsValid() != true)
             findings.Add(new("AI_UNAVAILABLE", "data_quality", "Chưa nhận được đánh giá AI", "Đã chọn Hybrid nhưng AI không khả dụng. Chuyển kiểm tra thủ công.", "model", "REVIEW"));
-        else if (prediction.Score >= p.ReviewThreshold)
+        else if (prediction.Score >= prediction.DecisionThreshold)
             findings.Add(new("MODEL_SIGNAL", "model", "Điểm mô hình vượt ngưỡng kiểm tra",
-                $"Điểm AI {prediction.Score:F4} ≥ ngưỡng cấu hình {p.ReviewThreshold:F4}. Mô hình {prediction.ModelVersion} chỉ phân loại nhị phân, không xác định loại gian lận. Điểm chưa được hiệu chuẩn cho vận hành thực tế.", "model", "REVIEW"));
+                $"Điểm AI {prediction.Score:F4} ≥ ngưỡng validation {prediction.DecisionThreshold:F4}; phương pháp {prediction.ThresholdMethod}. Mô hình {prediction.ModelVersion} chỉ phân loại nhị phân, không xác định loại gian lận. Điểm chưa được hiệu chuẩn cho vận hành thực tế.", "model", "REVIEW"));
         return findings.Select(f => f.References == null ? RiskRuleReferences.Annotate(f) : f).ToList();
     }
 

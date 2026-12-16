@@ -19,9 +19,9 @@ class FixedModel:
         return np.array([[1-self.score, self.score] for _ in rows])
 
 
-def bundle(version, score):
+def bundle(version, score, threshold=.6):
     return dict(model=FixedModel(score), metadata=dict(modelVersion=version,
-                featureSchemaVersion=SCHEMA, featureNames=NAMES))
+                featureSchemaVersion=SCHEMA, featureNames=NAMES, validationMetrics=dict(threshold=threshold)))
 
 
 def headers(role='Admin', owner='admin'):
@@ -39,7 +39,7 @@ def ready_dataset(client):
     dataset_id = client.post('/v1/workspace/datasets', headers=headers(), json={'name': 'Trained VND'}).json()['id']
     path = workspace.folder(dataset_id)
     data = json.loads((path/'dataset.json').read_text(encoding='utf-8'))
-    model = bundle('personal-v2', .9)
+    model = bundle('personal-v2', .9, .85)
     data.update(status='ready', metrics=model['metadata'])
     workspace.save(path/'dataset.json', data)
     (path/'model').mkdir()
@@ -57,17 +57,20 @@ def predict(client):
 def test_activation_changes_actual_inference_metrics_and_survives_reload(client, monkeypatch):
     dataset_id = ready_dataset(client)
     assert predict(client).json()['score'] == .1
+    assert predict(client).json()['decisionThreshold'] == .6
     result = client.post('/v1/workspace/hybrid-model', headers=headers(), json={'datasetId': dataset_id})
     assert result.status_code == 200
     version = result.json()['active']['modelVersion']
     assert version.startswith('personal-v2-ds-' + dataset_id)
     assert predict(client).json()['score'] == .9
+    assert predict(client).json()['decisionThreshold'] == .85
     assert client.get('/health').json()['modelVersion'] == version
     assert client.get('/v1/metrics', headers=headers()).json()['modelVersion'] == version
     monkeypatch.setattr(hybrid_models, '_stamp', None)
     monkeypatch.setattr(hybrid_models, '_cache', None)
     monkeypatch.setattr(app, 'bundle', None)
     assert predict(client).json()['modelVersion'] == version
+    assert predict(client).json()['decisionThreshold'] == .85
     # Retraining changes the source artifact, never the applied snapshot.
     joblib.dump(bundle('retrained-v3', .3), workspace.folder(dataset_id)/'model'/'model.joblib')
     assert predict(client).json()['score'] == .9
@@ -107,4 +110,32 @@ def test_corrupt_selection_fails_closed_and_admin_can_restore_default(client):
     assert client.get('/health').status_code == 503
     assert client.get('/v1/workspace/hybrid-model', headers=headers()).json()['canManage'] is True
     assert client.post('/v1/workspace/hybrid-model', headers=headers(), json={'datasetId': None}).status_code == 200
+    assert predict(client).json()['modelVersion'] == 'default-v1'
+
+
+@pytest.mark.parametrize('threshold', [None, True, -.1, 1.1, float('nan'), float('inf')])
+def test_default_model_missing_or_invalid_threshold_is_unavailable(client, monkeypatch, threshold):
+    monkeypatch.setattr(app, 'bundle', bundle('invalid', .1, threshold))
+    assert predict(client).status_code == 503
+    assert client.get('/health').status_code == 503
+
+
+def test_prediction_uses_same_bundle_threshold_and_new_provenance(client, monkeypatch):
+    from thresholds import select_f1_threshold
+    selection = select_f1_threshold([0, 1], [.1, .8])
+    model = bundle('selected', .75, selection['threshold'])
+    model['metadata']['thresholdSelection'] = selection
+    monkeypatch.setattr(app, 'bundle', model)
+    result = predict(client).json()
+    assert (result['score'], result['decisionThreshold'], result['modelVersion']) == (.75, .8, 'selected')
+    assert result['thresholdMethod'] == 'validation_f1_unique_scores'
+
+
+def test_activation_rejects_missing_threshold_and_keeps_current_model(client):
+    dataset_id = ready_dataset(client)
+    invalid = bundle('personal-v2', .9)
+    del invalid['metadata']['validationMetrics']
+    joblib.dump(invalid, workspace.folder(dataset_id)/'model'/'model.joblib')
+    response = client.post('/v1/workspace/hybrid-model', headers=headers(), json={'datasetId': dataset_id})
+    assert response.status_code == 409
     assert predict(client).json()['modelVersion'] == 'default-v1'

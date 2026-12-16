@@ -32,6 +32,7 @@ public sealed class Evaluation
     public string MatchesJson { get; set; } = "[]";
     public string AnalysisStrategy { get; set; } = "LegacyScore";
     public string RiskFindingsJson { get; set; } = "[]";
+    public string? AiAssessmentJson { get; set; }
     public string FeaturesJson { get; set; } = "{}";
     public string PolicyJson { get; set; } = "{}";
     public double LatencyMs

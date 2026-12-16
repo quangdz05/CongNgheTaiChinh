@@ -7,7 +7,8 @@ import numpy as np
 import sklearn
 from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.metrics import average_precision_score, confusion_matrix, f1_score, precision_score, recall_score, roc_auc_score
-from features import SCHEMA, NAMES, engineer, parse_time, default_rule_score
+from features import SCHEMA, NAMES, engineer, parse_time
+from thresholds import select_f1_threshold
 
 ROOT=Path(__file__).resolve().parent
 def synthetic(n,seed):
@@ -34,7 +35,7 @@ def load_csv(path):
 
 def metrics(y,p,threshold):
     pred=np.asarray(p)>=threshold
-    return dict(precision=float(precision_score(y,pred,zero_division=0)),recall=float(recall_score(y,pred,zero_division=0)),f1=float(f1_score(y,pred,zero_division=0)),prAuc=float(average_precision_score(y,p)),rocAuc=float(roc_auc_score(y,p)),confusionMatrix=confusion_matrix(y,pred,labels=[0,1]).tolist(),threshold=float(threshold))
+    return dict(precision=float(precision_score(y,pred,zero_division=0)),recall=float(recall_score(y,pred,zero_division=0)),f1=float(f1_score(y,pred,zero_division=0)),prAuc=float(average_precision_score(y,p)),rocAuc=float(roc_auc_score(y,p)),confusionMatrix=confusion_matrix(y,pred,labels=[0,1]).tolist(),threshold=float(threshold),reviewRate=float(pred.mean()))
 
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--csv',type=Path);parser.add_argument('--synthetic',action='store_true');parser.add_argument('--samples',type=int,default=8000);parser.add_argument('--seed',type=int,default=42);parser.add_argument('--output-dir',type=Path,default=ROOT/'artifacts');args=parser.parse_args()
@@ -51,13 +52,10 @@ def main():
         if len(set(subset))!=2:raise ValueError('Each chronological partition must contain both classes; supply more representative data')
     model=HistGradientBoostingClassifier(max_iter=160,max_leaf_nodes=15,learning_rate=.08,l2_regularization=2.,early_stopping=False,random_state=args.seed,class_weight='balanced')
     model.fit(X[:a],y[:a]);val=model.predict_proba(X[a:b])[:,1]
-    thresholds=np.arange(.05,.96,.025);threshold=float(max(thresholds,key=lambda t:f1_score(y[a:b],val>=t,zero_division=0)))
-    prob=model.predict_proba(X[b:])[:,1];rule=np.array([default_rule_score(f) for f in feats[b:]])
-    hybrid=.5*rule+.5*prob;hybrid=np.where(rule>=1,np.maximum(hybrid,.95),hybrid)
-    # For binary BLOCK comparison, strong rule override is retained.
-    hybrid_block=(hybrid>=.8)|(rule>=.8)
+    selection=select_f1_threshold(y[a:b],val);threshold=selection['threshold']
+    prob=model.predict_proba(X[b:])[:,1]
     version=datetime.now(timezone.utc).strftime('hgb-%Y%m%dT%H%M%SZ');art=args.output_dir;art.mkdir(parents=True,exist_ok=True)
-    report=dict(modelVersion=version,featureSchemaVersion=SCHEMA,featureNames=NAMES,datasetSource='csv' if args.csv else 'synthetic',datasetSha256=hashlib.sha256(json.dumps(rows,sort_keys=True).encode()).hexdigest(),trainedAt=datetime.now(timezone.utc).isoformat(),seed=args.seed,split=dict(train=a,validation=b-a,test=len(rows)-b,method='chronological 60/20/20; equal timestamps kept together'),fraudRate=float(y.mean()),validationMetrics=metrics(y[a:b],val,threshold),testMetrics=metrics(y[b:],prob,threshold),rulesBaseline=metrics(y[b:],rule,.8),hybridBlockMetrics=metrics(y[b:],hybrid,.8),hybridBlockOverride=dict(precision=float(precision_score(y[b:],hybrid_block,zero_division=0)),recall=float(recall_score(y[b:],hybrid_block,zero_division=0)),f1=float(f1_score(y[b:],hybrid_block,zero_division=0)),confusionMatrix=confusion_matrix(y[b:],hybrid_block).tolist()),limitations=['Synthetic results do not demonstrate real-world fraud performance.' if args.synthetic else 'CSV labels, provenance and representativeness require independent verification.','Model score is not a calibrated probability.','Stored historical features include only earlier transactions, never labels.','ML threshold selected on validation; C# hybrid uses separately configured policy thresholds.'],runtime=dict(python=platform.python_version(),sklearn=sklearn.__version__,numpy=np.__version__),parameters=model.get_params())
+    report=dict(modelVersion=version,featureSchemaVersion=SCHEMA,featureNames=NAMES,datasetSource='csv' if args.csv else 'synthetic',datasetSha256=hashlib.sha256(json.dumps(rows,sort_keys=True).encode()).hexdigest(),trainedAt=datetime.now(timezone.utc).isoformat(),seed=args.seed,split=dict(train=a,validation=b-a,test=len(rows)-b,method='chronological 60/20/20; equal timestamps kept together'),fraudRate=float(y.mean()),validationMetrics=metrics(y[a:b],val,threshold),testMetrics=metrics(y[b:],prob,threshold),thresholdSelection=selection,limitations=['Synthetic results do not demonstrate real-world fraud performance.' if args.synthetic else 'CSV labels, provenance and representativeness require independent verification.','Model score is not a calibrated probability.','Stored historical features include only earlier transactions, never labels.','AI threshold maximizes validation F1; Hybrid reviews when rules OR AI request review. Full RiskSignals Hybrid performance is not measured by this model-only report.'],runtime=dict(python=platform.python_version(),sklearn=sklearn.__version__,numpy=np.__version__),parameters=model.get_params())
     bundle=dict(model=model,metadata=report)
     tmp=art/'model.tmp';joblib.dump(bundle,tmp);os.replace(tmp,art/'model.joblib')
     (art/'metrics.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')

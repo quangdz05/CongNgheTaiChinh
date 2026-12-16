@@ -164,7 +164,7 @@ public sealed class AlertWorkflowTests
     public async Task DetectionReplayedOneHundredTimesCreatesOneAlertAndSnapshot()
     {
         await using var rig = await Rig.Create(); await using var db = rig.Open();
-        db.Policies.Add(new()); await db.SaveChangesAsync();
+        db.Policies.Add(new() { AnalysisStrategy = "RiskSignals" }); await db.SaveChangesAsync();
         var detection = new DetectionService(new FraudRepository(db, rig.Clock), new OfflineAi(), new PiiHasher("test"), new EvaluationGate());
         var req = new TransactionRequest(Guid.NewGuid(), "replay", 150000000, "VND", "shop", "grocery", "VN", "device", "192.0.2.99", DateTimeOffset.Parse("2026-01-02T12:00:00Z"), "RulesOnly");
         for (var i = 0; i < 100; i++) Assert.Equal("REVIEW", (await detection.AnalyzeAsync(req, default)).Decision);
@@ -420,6 +420,7 @@ public sealed class AlertWorkflowTests
         var upgraded = await db.Evaluations.SingleAsync();
         Assert.Equal(e.Decision, upgraded.Decision); Assert.Equal(e.FinalScore, upgraded.FinalScore);
         Assert.Equal("LegacyScore", upgraded.AnalysisStrategy); Assert.Equal("[]", upgraded.RiskFindingsJson);
+        Assert.Null(upgraded.AiAssessmentJson);
         Assert.False(db.Database.HasPendingModelChanges());
     }
 }

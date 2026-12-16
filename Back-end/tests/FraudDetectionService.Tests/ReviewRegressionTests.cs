@@ -64,7 +64,7 @@ public sealed class ReviewRegressionTests
     }
 
     [Fact]
-    public async Task ComparisonReevaluatesRulesWithTheCurrentPolicy()
+    public async Task LegacyComparisonPreservesHistoryWithoutRecomputingHybrid()
     {
         await using var db = await OpenDb();
         var tx = Tx();
@@ -75,8 +75,12 @@ public sealed class ReviewRegressionTests
         await db.SaveChangesAsync();
         var handler = new CompareEvaluationQueryHandler(new FraudRepository(db), new FakeAi());
         var result = JsonSerializer.SerializeToElement(await handler.Handle(new(tx.Id), default), DetectionService.Json);
-        Assert.Equal(0, result.GetProperty("ruleScore").GetDouble());
-        Assert.Equal("ALLOW", result.GetProperty("ruleDecision").GetString());
+        Assert.Equal(.7, result.GetProperty("ruleScore").GetDouble());
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("ruleDecision").ValueKind);
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("hybridScore").ValueKind);
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("hybridDecision").ValueKind);
+        Assert.Equal("ALLOW", result.GetProperty("historicalDecision").GetString());
+        Assert.Equal(.6, result.GetProperty("aiAssessment").GetProperty("decisionThreshold").GetDouble());
     }
 
     [Fact]
@@ -135,7 +139,7 @@ public sealed class ReviewRegressionTests
     }
     private sealed class FakeAi : IAiClient
     {
-        public Task<AiPrediction?> PredictAsync(Guid id, FeatureVector f, CancellationToken ct) => Task.FromResult<AiPrediction?>(new(.1, "regression", "1"));
+        public Task<AiPrediction?> PredictAsync(Guid id, FeatureVector f, CancellationToken ct) => Task.FromResult<AiPrediction?>(new(.1, "regression", "1", .6, "validation_f1_unique_scores"));
         public Task<string> GetStatusAsync(CancellationToken ct) => Task.FromResult("Ready");
         public Task<string?> GetMetricsAsync(CancellationToken ct) => Task.FromResult<string?>(null);
     }

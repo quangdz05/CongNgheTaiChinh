@@ -25,5 +25,12 @@ public sealed record EvaluationView(Guid Id, string UserId, decimal Amount, stri
     string Mode, double? RuleScore, double? MlScore, double? FinalScore, string Decision, string AiStatus,
     string? ModelVersion, int RuleVersion, double LatencyMs, IReadOnlyList<RuleMatch> Matches,
     FeatureVector Features, IReadOnlyList<AnalystReview> Reviews, string AnalysisStrategy,
-    IReadOnlyList<RiskFinding> RiskFindings);
-public record AiPrediction(double Score, string ModelVersion, string FeatureSchemaVersion);
+    IReadOnlyList<RiskFinding> RiskFindings, AiPrediction? AiAssessment = null);
+public record AiPrediction(double Score, string ModelVersion, string FeatureSchemaVersion,
+    double? DecisionThreshold = null, string? ThresholdMethod = null)
+{
+    public bool IsValid() => double.IsFinite(Score) && Score is >= 0 and <= 1
+        && DecisionThreshold is >= 0 and <= 1 && double.IsFinite(DecisionThreshold.Value)
+        && FeatureSchemaVersion == FeatureVector.SchemaVersion
+        && !string.IsNullOrWhiteSpace(ModelVersion) && !string.IsNullOrWhiteSpace(ThresholdMethod);
+}

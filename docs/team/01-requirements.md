@@ -1,313 +1,197 @@
-# Quản lý cảnh báo FraudShield — đặc tả BA
+# Cải thiện UI/UX giao diện FraudShield — đặc tả BA
 
-**Ngày:** 06/11/2026 · **Phiên bản:** 0.1 · **Trạng thái:** BẢN NHÁP CHỜ CHỐT NGHIỆP VỤ.
-
-> **Cập nhật 09/11/2026:** Người dùng đã trả lời “Dùng toàn bộ mặc định Q1–Q8” và yêu cầu bắt đầu sửa code. Các mặc định trong mục 11 được chọn làm cơ sở triển khai MVP; nội dung “chưa chốt” bên dưới mô tả trạng thái tại thời điểm BA lập bản nháp. Tiến độ và kết quả thực tế xem `02-implementation.md`.
-
-Chỉ khảo sát và đặc tả, chưa sửa code, chạy test hay thay đổi database. Các quy tắc ghi **đề xuất** và AC tương ứng là phương án thảo luận, chưa phải quyết định đã được người dùng phê duyệt. Cần chốt Q1–Q8 trước khi triển khai.
+**Ngày:** 19/11/2026 · **Phiên bản:** 0.1 · **Người lập:** Claude (BA + chuyên gia UI/UX)
+> Đặc tả cũ (quản lý cảnh báo) đã lưu tại `docs/team/archive/01-requirements-alerts.md`.
 
 ## 1. Bối cảnh & mục tiêu
+Frontend React (`Front-end/src`) đã đủ chức năng nhưng giao diện có nhiều điểm gây rối: thông tin môi trường lặp lại 4 lần, nút trùng chức năng, nút đăng xuất dễ bấm nhầm, không có URL theo trang (F5 về Tổng quan, nút Back không hoạt động), modal không đóng bằng Esc, các trang Luật/AI dồn quá nhiều đoạn chữ giải thích lên trước thao tác chính, nhãn kỹ thuật thô (ALLOW/REVIEW, `prAuc`, `grocery`…).
 
-Hiện tại, “Hàng đợi cảnh báo” là danh sách giao dịch `Evaluation.Decision != ALLOW`, không có entity Alert. `ReviewTransactionCommand` ghi `AnalystReview(IsFraud: bool, Notes)`; chưa có người phụ trách, trạng thái công việc, ưu tiên hoặc SLA. Chi tiết giao dịch chỉ có “Giao dịch hợp lệ” và “Xác nhận gian lận”. Người xử lý thiếu bằng chứng chưa có lựa chọn phù hợp.
+**Mục tiêu:** điều hướng rõ ràng, hành động chính dễ thấy, giảm nhiễu, nhất quán giữa các trang, đạt mức truy cập cơ bản (bàn phím, focus, aria) — **không đổi nghiệp vụ, API hay backend**.
 
-`FraudRepository.StatsAsync` tính `pending` là giao dịch non-ALLOW chưa có bất kỳ review; `confirmedFraud` lấy IsFraud của review mới nhất. Không thể dùng hai chỉ số này trực tiếp để đếm Alert mở hoặc xác minh mới. Transaction/Evaluation là dữ liệu gốc bất biến.
+## 2. Phạm vi
+**Trong phạm vi** (chỉ frontend):
+- Sidebar, header, page heading, footer (`App.tsx`, `styles.css`).
+- Trang Tổng quan, Giao dịch, Liên kết thiết bị, Nhật ký (`App.tsx`; được phép tách ra component mới trong `features/*/_components`).
+- Modal Tạo giao dịch, Chi tiết giao dịch (`features/transactions/_components/*`).
+- Trang Luật (`features/rules/_components/rules-form.tsx`), trang AI (`features/ai/_components/*`).
+- Hàng đợi cảnh báo: chỉ phần toolbar/nút làm mới/phân trang cho nhất quán (`features/alerts/_components/alert-queue.tsx`), không đụng logic workflow.
+- `components/common.tsx`: được thêm component dùng chung nhỏ (ví dụ `DecisionBadge`, `Modal`/hook Esc) nếu cần.
 
-Mục tiêu: công việc điều tra có ID riêng, một owner tại một thời điểm, vòng đời được kiểm soát, có hạn và lịch sử; đóng công việc không đồng nghĩa xác nhận hợp lệ. Tách ba trục: **quyết định tự động** ALLOW/REVIEW/BLOCK; **trạng thái công việc** sáu giá trị; **kết luận xử lý** Unknown/Fraud/Legitimate/Disputed. Kết luận xử lý MVP chưa phải ground truth đã được xác minh độc lập, không tự chuyển vào huấn luyện hoặc metric FP/FN.
-
-### Nguồn đã đọc
-
-Đường dẫn tính từ thư mục gốc. Đây là khảo sát tĩnh, không xác nhận runtime/test hiện tại.
-
-- `CLAUDE.md`, `README.md`, `docs/ARCHITECTURE_MAP.md`, `.claude/agents/ba.md`, `docs/team/ORCHESTRATION.md`.
-- Dưới `Back-end/src/Services/FraudDetectionService/`:
-  - `FraudDetectionService.Domain/Entities/Transaction.cs`, `Evaluation.cs`, `AnalystReview.cs`, `AppUser.cs`, `AuditEntry.cs`, `RulePolicy.cs`; `FraudDetectionService.Domain/Repositories/IFraudRepository.cs`.
-  - `FraudDetectionService.Application/Features/Transactions/DTOs/Contracts.cs`, `Features/Transactions/Services/DetectionService.cs`, `Features/Alerts/Commands/ReviewTransactionCommand.cs` (hai đường dẫn Features sau cũng thuộc Application).
-  - `FraudDetectionService.Infrastructure/Repositories/FraudRepository.cs`; `Persistence/FraudDbContext.cs`; `Persistence/Configurations/TransactionConfiguration.cs`, `EvaluationConfiguration.cs`, `AnalystReviewConfiguration.cs`, `AppUserConfiguration.cs`, `AuditEntryConfiguration.cs`, `RulePolicyConfiguration.cs`; `Persistence/Migrations/20261030035859_InitialCreate.cs`, `20261106021653_OptimizeHistoryIndexes.cs` (các Persistence đều thuộc Infrastructure).
-  - `FraudDetectionService.Api/Program.cs`, `Controllers/TransactionsController.cs`, `Controllers/OperationsController.cs` (Controllers thuộc Api).
-- `Back-end/src/Shared/Shared.Security/Permissions/FraudPermissions.cs`; `Back-end/tests/FraudDetectionService.Tests/DetectionTests.cs`, `ReviewRegressionTests.cs`.
-- Dưới `Front-end/src/`: `App.tsx`, `features/transactions/_components/transaction-detail.tsx`, `features/transactions/_services/services.ts`, `shared/services/api.ts`.
-- Đã trích đọc văn bản/bảng trong `docs/FraudShield_Yeu_cau_nguoi_dung_va_lo_trinh_nang_cap.docx`: phần 1–4 hiện trạng/vai trò/tách trạng thái; phần 6 FR01/04/05/06; phần 7 FR07–FR12; phần 8 FR13–FR18; phần 9 FR21–FR23; phần 16 dữ liệu; phần 17–20 màn hình/lộ trình/AT01/02/05/11/12/câu hỏi nghiệp vụ. Dùng tham khảo nội bộ, không khảo sát lại website nhà cung cấp trong lần này.
-
-## 2. Phạm vi (Trong / Ngoài)
-
-**Trong:** Alert riêng; New, Assigned, InProgress, Waiting, Escalated, Closed; nhận việc nguyên tử; quyền theo owner; ưu tiên; thời hạn; quá hạn/chuyển cấp; lý do chuyển/đóng; Unknown/Disputed; timeline; lọc/chi tiết; tác động dữ liệu cũ, API và thống kê. Giao lại/giải phóng/mở lại được đặc tả dưới dạng đề xuất cần chốt vì ảnh hưởng trực tiếp vòng đời.
-
-**Ngoài:** chặn/chuyển tiền thật; SMS/cổng khách hàng; thay AI/huấn luyện; full Case nhiều Alert; gộp theo thực thể/cửa sổ; graph; upload tệp; webhook/email; maker-checker/phê duyệt nhãn; multi-tenant; broker/Redis/Elasticsearch. Word có phạm vi rộng hơn yêu cầu lần này.
-
-**Đơn vị MVP đề xuất Q1:** một Alert/Evaluation; hiện Evaluation có khóa TransactionId nên tối đa một Alert/giao dịch. Nhiều luật khớp vẫn một Alert giữ toàn bộ căn cứ gốc. Không tạo thủ công Alert cho ALLOW hoặc gộp nhiều giao dịch trong phiên này.
+**Ngoài phạm vi:** backend, AI service, API contract (`shared/services/api.ts` chỉ được thêm hàm định dạng, không đổi DTO), thêm thư viện mới (router, UI kit, icon khác), đổi màu thương hiệu/thiết kế lại toàn bộ, dark mode, đa ngôn ngữ.
 
 ## 3. Tác nhân & phân quyền
+- **Admin**: thấy mọi trang kể cả Nhật ký hệ thống; sửa luật, đổi mô hình Hybrid.
+- **Analyst**: không thấy Nhật ký; Luật ở chế độ chỉ xem.
+Phân quyền hiển thị giữ nguyên như hiện tại.
 
-Hiện có Admin/Analyst. `ReviewTransactions` cho cả hai; `ManageRules`, `ReadAudit` chỉ Admin. Chưa có Lead/Manager. Đề xuất Admin điều phối MVP, chờ Q2/Q5; không tự thêm vai trò.
+## 4. Quy tắc nghiệp vụ / thiết kế
+- **BR-01** Không thay đổi hành vi nghiệp vụ: giá trị gửi lên API, idempotency khi tạo giao dịch (`submission` ref), cơ chế Hybrid/RulesOnly giữ nguyên.
+- **BR-02** Không thêm dependency vào `package.json`. Routing dùng `location.hash` thuần.
+- **BR-03** Mã quyết định ALLOW/REVIEW/BLOCK vẫn hiển thị (đây là thuật ngữ nghiệp vụ) nhưng kèm nhãn tiếng Việt: Cho phép / Cần kiểm tra / Đề xuất chặn.
+- **BR-04** Thông tin "dữ liệu mô phỏng / prototype" chỉ hiển thị **một** lần cố định (một chip môi trường) — các disclaimer pháp lý/nghiệp vụ quan trọng (BLOCK ≠ gian lận xác nhận, điểm AI chưa hiệu chuẩn) **giữ nguyên nội dung**, chỉ được gom/thu gọn vào khối "Giải thích" có thể mở rộng.
+- **BR-05** Hành động phá vỡ/ảnh hưởng toàn hệ thống (đăng xuất, lưu phiên bản luật mới, áp dụng mô hình cho Hybrid) phải có nút rõ nghĩa; lưu luật và áp dụng mô hình cần bước xác nhận.
+- **BR-06** Màu sắc dùng biến CSS (`:root`), không hardcode hex mới trong TSX.
 
-| Thao tác đề xuất | Analyst | Admin | System |
-|---|---|---|---|
-| Xem Alert/timeline nghiệp vụ | Có trong workspace | Có | Không UI |
-| Nhận New chưa owner | Tự nhận | Tự nhận | Không |
-| Bắt đầu/chờ/tiếp tục/đóng/thêm note | Chỉ owner | Chỉ khi là owner | Không |
-| Chuyển cấp thủ công | Owner, có lý do | Có, có lý do | Theo SLA |
-| Phân công/giao lại/giải phóng | Không | Có, có lý do | Không tự chọn Analyst |
-| Đổi priority | Không | Có, có lý do | Mapping lúc tạo |
-| Nhận tiếp Escalated | Không tự giành | Tự nhận hoặc phân công | Không |
-| Mở lại Closed | Không | Có, có lý do | Không |
-| Đọc audit hệ thống | Không | Giữ quyền hiện có | Ghi audit |
+## 5. User stories & Acceptance criteria
 
-Owner tham chiếu `AppUser.Id`; actor lấy principal đã xác thực và giải quyết ra UserId ở server, không nhận tên actor trong request. `Transaction.UserId` là khách hàng, không phải Analyst. Admin muốn đóng Alert của người khác phải giao lại cho mình trước; lưu cả hai bước. Timeline Alert cho Analyst không mở quyền `/api/audit`.
+### US-01 Điều hướng & bố cục khung (sidebar/header)
+- **AC-01.1** Given đã đăng nhập, When bấm một mục menu, Then URL đổi thành `#/<page>` (overview, transactions, alerts, rules, ai, network, audit); F5 giữ nguyên trang; nút Back/Forward của trình duyệt chuyển trang tương ứng. Hash không hợp lệ hoặc `audit` với Analyst → về `overview`.
+- **AC-01.2** Mục menu đang chọn có `aria-current="page"`. Menu chia nhóm có nhãn: **Vận hành** (Tổng quan, Giao dịch, Hàng đợi cảnh báo, Liên kết thiết bị), **Cấu hình** (Luật nghiệp vụ, Mô hình AI), **Quản trị** (Nhật ký hệ thống – chỉ Admin).
+- **AC-01.3** Bỏ thẻ "FinTech Workspace", "Prototype học phần" ở sidebar, chip "Local workspace" và avatar trùng ở header, và dòng phụ footer trùng lặp; thay bằng **một** chip môi trường "Môi trường thử nghiệm · Dữ liệu mô phỏng" ở header.
+- **AC-01.4** Khối người dùng ở cuối sidebar hiển thị avatar + tên + vai trò (không phải nút); có nút riêng "Đăng xuất" (icon + chữ, `aria-label="Đăng xuất"`). Ở màn hình ≤850px (sidebar thu gọn) nút đăng xuất là icon có `title`/`aria-label`, bấm avatar **không** đăng xuất.
+- **AC-01.5** Ở sidebar thu gọn (≤850px), mỗi nút menu có `title` = tên trang; số cảnh báo mở vẫn thấy được (chấm/badge nhỏ trên icon).
+- **AC-01.6** Breadcrumb header không lặp tên trang với H1: header hiển thị nhóm menu > tên trang, H1 giữ tên trang; eyebrow "FRAUDSHIELD INTELLIGENCE" bỏ.
+- **AC-01.7** Mỗi trang có mô tả ngắn riêng (1 câu) thay cho câu chung "Theo dõi dữ liệu và kiểm soát…".
+- **AC-01.8** Đổi trang thì banner lỗi toàn cục được xoá.
 
-## 4. Quy tắc nghiệp vụ (BR-01, BR-02…)
+### US-02 Nút hành động nhất quán
+- **AC-02.1** Mỗi trang có tối đa **một** nút primary ở page heading (Giao dịch: "Tạo giao dịch"; trang khác: không có hoặc theo §US-05/06). Nút "Xuất CSV" chuyển lên page heading của trang Giao dịch, cạnh "Tạo giao dịch" (dạng secondary).
+- **AC-02.2** Nút làm mới dữ liệu thống nhất: icon `RefreshCw` + chữ "Làm mới", có mặt ở page heading của Tổng quan, Giao dịch, Hàng đợi cảnh báo, Liên kết thiết bị, Nhật ký; nút "Tải lại" bên trong panel Hàng đợi cảnh báo được bỏ (dùng nút chung, vẫn gọi đúng hàm reload). Khi đang tải: icon quay + disabled.
+- **AC-02.3** Bỏ hai nút "Xem giao dịch" / "Xem cảnh báo" ở heading Tổng quan; thay bằng: thẻ thống kê bấm được (Giao dịch đã phân tích → Giao dịch; Cảnh báo đang mở → Hàng đợi cảnh báo; Đề xuất chặn → Giao dịch lọc BLOCK; Đề xuất cho phép → Giao dịch lọc ALLOW). Thẻ là `button`/có role, focus được bằng Tab.
+- **AC-02.4** Mọi `button`, `a`, `summary`, hàng bảng bấm được có kiểu `:focus-visible` rõ (viền màu thương hiệu).
+- **AC-02.5** Toast có nút đóng; lỗi và thành công dùng cùng vị trí, khác màu.
 
-- **BR-01 — bảo toàn:** không sửa Transaction/Evaluation/feature/policy/model snapshot khi Alert thay đổi. BLOCK là đề xuất rủi ro, không phải xác nhận đã chặn tiền hoặc gian lận thật.
-- **BR-02 — tạo, đề xuất Q1:** REVIEW/BLOCK tạo New, owner null, Unknown. Hybrid fallback REVIEW cũng tạo, source `AiUnavailableFallback`. ALLOW không tạo; nhiều rule không tạo nhiều Alert. Nguồn/lý do từ snapshot server.
-- **BR-03 — nguyên tử/idempotency:** Transaction+Evaluation+Alert+Created event cùng transaction DB; lỗi bất kỳ phần nào rollback tất cả, không trả thành công nếu REVIEW/BLOCK thiếu Alert. Unique TransactionId bảo vệ cả race khác process. Replay cùng ID/nội dung trả kết quả cũ, không lặp Alert/event; khác nội dung 409 theo quy tắc hiện có. Replay dữ liệu cũ không thay thế backfill.
-- **BR-04 — version:** mutation dùng version hiện tại và requestId UUID. Update có điều kiện tại DB, không chỉ khóa RAM. Commit tăng version đúng một, history cùng commit. Stale 409; hai claim chỉ một thắng. SQLite busy xử lý lỗi tạm thời, không trả thành công khi chưa commit.
-- **BR-05 — retry lệnh:** receipt unique `(AlertId,requestId)` lưu actor, command, hash payload và kết quả commit. Cùng actor/ID/nội dung trả kết quả cũ, không tăng version/event; khác actor/nội dung 409. Tra receipt đã commit trước kiểm stale version, vẫn xác thực/quyền truy cập. UI không dùng response replay cũ đè bản mới hơn. Lệnh thất bại không có tác động nghiệp vụ.
-- **BR-06 — owner, đề xuất Q2:** New owner null; Assigned/InProgress/Waiting bắt buộc owner; Escalated giữ owner cũ hoặc null nếu đến từ New; Closed giữ owner lúc đóng. Escalation không tự giao tất cả Admin hoặc đổi owner âm thầm. Chưa có lease tự hết hạn.
-- **BR-07 — vòng đời:** chỉ các cạnh mục 6; không arbitrary status PATCH. Assigned chưa bắt đầu không đóng thẳng. Escalated phải được Admin phân công thành Assigned rồi owner Start trước khi Close.
-- **BR-08 — chờ:** InProgress→Waiting cần type, reason trim 5–1000 ký tự và waitingUntil tương lai; giữ owner. Hết hẹn mà chưa tiếp tục/đóng thì Escalated một lần/episode, không tự hợp lệ/Closed. Mọi cạnh rời Waiting (Resume/Reassign/Escalate/Close) xóa WaitingType/WaitingReason/WaitingUntil khỏi snapshot hiện hành sau khi lưu đủ giá trị cũ trong event; không hiển thị thông tin chờ cũ như trạng thái hiện tại.
-- **BR-09 — priority, đề xuất Q3:** P1/Critical cho BLOCK; P2/High cho REVIEW thông thường; P3/Normal cho REVIEW do AI unavailable fallback. Fallback P3 là đề xuất cần cân nhắc rủi ro. Priority công việc độc lập FinalScore. Admin đổi cần reason 5–1000 ký tự; lưu cũ/mới, không sửa Evaluation. Chưa có P4.
-- **BR-10 — SLA, đề xuất Q3/Q4:** 24/7, không lịch nghỉ. Hạn đóng P1=15 phút, P2=60 phút, P3=240 phút, là đề xuất demo chưa cam kết vận hành. `slaStartedAt` là mốc server UTC chụp một lần trong transaction tạo Alert, chỉ có hiệu lực nếu transaction commit; không lấy Transaction.Timestamp hoặc suy ra chính xác thời điểm commit tương lai. `dueAt=start+budget`; commit latency đo riêng. Đang mở và `now>=dueAt` là overdue. Claim/reassign/Waiting/escalate không dừng/reset đồng hồ.
-- **BR-11 — đổi SLA:** lưu snapshot/version trên Alert; sửa cấu hình tương lai không áp ngầm dữ liệu cũ. Nâng priority: `dueAt=min(dueAt cũ,slaStartedAt+budget mới)`; hạ không kéo dài hạn. `closedAt<=dueAt` là đóng đúng hạn; trước Close tại đúng D, Alert đang mở đã đạt mốc overdue. Không xóa breach event đã ghi. Mốc server để đóng/cập nhật được chụp một lần trong transaction; đo latency commit riêng, không dùng clock client.
-- **BR-12 — chuyển cấp:** worker trong API quét tối đa mỗi 30 giây, xét `min(dueAt,waitingUntil nếu Waiting)` và grace BR-13. Reason SlaBreached/WaitingExpired/Manual; hai mốc cùng hết chọn SlaBreached, ghi cả điều kiện. Chuyển đến queue Admin với badge/count nội bộ, không email/SMS. Closed không đổi; đang Escalated không lặp event mỗi tick.
-- **BR-13 — episode:** `handlingEpisode` bắt đầu 1; tăng khi Admin tiếp nhận Escalated hoặc reopen. Tối đa một Escalated event/episode. Tiếp nhận việc đã quá hạn cho grace 5 phút trước lần auto-escalate tiếp, dueAt/overdue không đổi. Mốc auto-escalate sau tiếp nhận là muộn hơn deadline hiện hành và hết grace; deadline tương lai vẫn có badge đúng hạn. Grace không làm SLA đạt giả. EscalatedAt/EscalationReason trong snapshot chỉ có giá trị khi status=Escalated; khi rời trạng thái này phải xóa snapshot sau khi lưu giá trị trong history. Nếu UI cần lần chuyển cấp gần nhất thì lấy từ history và ghi rõ là lịch sử, không dùng như escalation đang có hiệu lực.
-- **BR-14 — đóng, đề xuất Q5:** bắt buộc closureReasonCode+notes trim 5–1000 và resolution. Cặp hợp lệ: FraudConfirmed→Fraud; LegitimateConfirmed→Legitimate; InsufficientEvidence→Unknown; ConflictingEvidence→Disputed. Không boolean mặc định. Fraud/Legitimate cần ≥1 evidence reference có nguồn (mục 7); chưa có xác minh độc lập/maker-checker. Unknown/Disputed là công việc đóng chưa rõ thật/giả, báo cáo riêng, không tính hợp lệ/gian lận xác nhận, không auto train.
-- **BR-15 — reopen, đề xuất Q6:** Admin có lý do mở Closed→Assigned, owner chính mình hoặc user Admin/Analyst tồn tại. Episode/vòng SLA mới từ reopenedAt theo priority hiện tại, giữ nguyên closure/kết luận/SLA vòng trước trong history. Snapshot hiện hành xóa ClosureReasonCode/ClosureNotes/ClosedAt/ClosedByUserId, Resolution về Unknown; không mang dữ liệu Closed/Waiting/Escalated của vòng cũ sang trạng thái hiện hành. Không sửa review/ground truth cũ âm thầm.
-- **BR-16 — lịch sử:** Created/Claimed/Started/WaitingEntered/Resumed/Reassigned/Released/PriorityChanged/Escalated/Closed/Reopened/NoteAdded append-only, actor/system, UTC, before/after version, reason/requestId. Rollback không có event thành công. Note đính chính bằng bản bổ sung, không sửa/xóa. Audit hệ thống giữ quyền riêng.
-- **BR-17 — số liệu, đề xuất Q7:** `openAlerts=status!=Closed`, gồm Waiting/Escalated; đếm riêng states/overdue/ClosedUnknown/ClosedDisputed. Giữ `pending` cũ với nhãn “giao dịch cảnh báo chưa có review cũ”, không đổi nghĩa âm thầm; UI badge Alert dùng openAlerts. `confirmedFraud` cũ là legacy review, không ground truth của Alert mới.
-- **BR-18 — legacy, đề xuất Q7:** backfill mọi non-ALLOW chưa có Alert thành New/Unknown kể cả đã review; CreatedAt/SLA bắt đầu tại import, giữ OriginalEvaluatedAt, source ImportedLegacy. Review cũ chỉ hiển thị “Kết luận cũ, chưa xác minh theo quy trình Alert”; không tự Closed/map false→Legitimate. Đề xuất ngừng ghi POST review cũ: 409 `LEGACY_REVIEW_DISABLED`, hướng dẫn Alert; GET lịch sử còn, không song song hai cơ chế ghi nhãn.
-- **BR-19 — UI, đề xuất Q8:** poll 10 giây khi tab visible, refresh sau mutation/reconnect/focus; hiển thị last successful sync. Gắn badge stale khi quá 30 giây từ lần đồng bộ thành công, hoặc ngay khi request lỗi/offline; chưa đồng bộ lần nào cũng stale. Chỉ bỏ badge sau khi snapshot mới tải thành công, không chỉ vì mạng vừa nối lại. Ngưỡng 10/30 giây là đề xuất Q8. 409 tải bản hiện hành, không tự gửi lại quyết định. Chưa SignalR/SSE hoặc delivery realtime. Quyền và concurrency vẫn ở server khi UI cũ.
+### US-03 Trang Tổng quan
+- **AC-03.1** Bảng "Giao dịch gần đây" ở Tổng quan chỉ hiển thị 5 giao dịch mới nhất, **không** có ô tìm kiếm/bộ lọc/phân trang; có liên kết "Xem tất cả giao dịch →" mở trang Giao dịch.
+- **AC-03.2** Biểu đồ hoạt động có tooltip (`title`) mỗi cột: ngày, tổng, số có cảnh báo; chú giải màu khớp màu cột.
 
-## 5. User stories & Acceptance criteria (US-01 → AC-01.1, AC-01.2…)
+### US-04 Trang Giao dịch
+- **AC-04.1** Khối "Dữ liệu mô phỏng" không còn nằm trên bảng; thay bằng nút secondary "Dữ liệu mô phỏng" ở page heading, mở một modal chứa đúng nội dung/logic hiện tại (chọn analyst, tạo 18 giao dịch, xử lý lỗi/thử lại). Bỏ dòng helper trùng ý.
+- **AC-04.2** Bộ lọc quyết định hiển thị "Tất cả quyết định / Cho phép (ALLOW) / Cần kiểm tra (REVIEW) / Đề xuất chặn (BLOCK)"; giá trị gửi API không đổi.
+- **AC-04.3** Phân trang hiển thị "Hiển thị 1–12 / 87 giao dịch · Trang 1/8"; nút Trước/Sau có icon chevron.
+- **AC-04.4** Hàng bảng có `aria-label` "Xem chi tiết giao dịch …"; Enter **và** Space mở chi tiết; cột cuối là nút icon "Xem chi tiết" rõ ràng.
+- **AC-04.5** Màu thanh điểm (chấm điểm cũ) lấy từ biến CSS, không hardcode hex.
+- **AC-04.6** Khi có bộ lọc/tìm kiếm đang áp dụng, có nút "Xoá bộ lọc".
 
-AC theo phương án đề xuất; sửa đồng bộ khi chốt Q1–Q8. Test dùng clock điều khiển và DB cô lập, không DB demo/public. Hiện chưa chạy các TC này.
+### US-05 Modal (Tạo giao dịch, Chi tiết, Dữ liệu mô phỏng, chi tiết cảnh báo nếu dùng overlay chung)
+- **AC-05.1** Nhấn Esc hoặc bấm vùng tối bên ngoài đóng modal (trừ khi đang `busy` gửi dữ liệu). Khi mở, focus vào phần tử đầu tiên; khi đóng, focus trở lại nút đã mở; Tab không thoát ra ngoài modal.
+- **AC-05.2** Body không cuộn khi modal mở.
+- **AC-05.3** Form tạo giao dịch: chia 2 nhóm có tiêu đề "Thông tin giao dịch" (người dùng, số tiền, merchant, nhóm merchant, thời gian) và "Thông tin truy cập" (quốc gia, thiết bị, IP) + "Cách phân tích". Số tiền hiển thị gợi ý định dạng VND bên dưới ô (vd "= 1.500.000 ₫") khi nhập. Nhóm merchant có nhãn tiếng Việt (Tạp hoá, Điện tử, Du lịch, Trang sức, Tiền mã hoá, Cờ bạc, Khác) nhưng value gửi API giữ nguyên. Đoạn helper dài thu thành 1 câu + `details` "Lưu ý dữ liệu". Có nút "Huỷ" cạnh nút gửi.
+- **AC-05.4** Modal Chi tiết: nút "Mở cảnh báo của giao dịch" là **primary** và đặt ngay dưới khối tóm tắt (số tiền + badge) khi quyết định ≠ ALLOW; khối đặc trưng giữ trong `details`.
 
-### US-01 — Tạo công việc riêng
-Là Analyst, tôi muốn một đánh giá đáng ngờ tạo đúng một công việc để không bỏ sót/xử lý lặp (BR-01–03).
-- **AC-01.1:** Given giao dịch mới RulesOnly/Hybrid; When kết quả REVIEW/BLOCK; Then đúng một Alert New/Unknown, owner null, link Evaluation, đầy đủ lý do/priority theo BR-09; ALLOW không Alert. Bao gồm AI timeout→REVIEW fallback và nhiều rule cùng khớp.
-- **AC-01.2:** Given yêu cầu đã commit; When replay cùng ID/nội dung 100 lần; Then một Transaction/Evaluation/Alert/Created event; đổi nội dung cùng ID 409, không đổi dữ liệu.
-- **AC-01.3:** Given lỗi ghi Alert/event được tiêm trước commit; When phân tích REVIEW/BLOCK; Then rollback cả bộ, không trả thành công; retry sau khắc phục tạo đúng một bộ.
+### US-06 Trang Luật nghiệp vụ
+- **AC-06.1** Ba khối `notice` dài gom vào một `details` "Cách chính sách hoạt động" (mặc định đóng), nội dung giữ nguyên. Ngưỡng AI tham khảo hiển thị thành 1 dòng tóm tắt ngoài `details`.
+- **AC-06.2** Badge quyền: Admin → "Có quyền chỉnh sửa", Analyst → "Chỉ xem"; không dùng màu xanh "allow" cho trạng thái quyền (dùng badge trung tính).
+- **AC-06.3** Theo dõi thay đổi: khi form khác bản đã lưu hiển thị "Có thay đổi chưa lưu"; nút "Lưu phiên bản mới" chỉ bật khi có thay đổi; có nút "Hoàn tác" khôi phục giá trị đã lưu.
+- **AC-06.4** Bấm "Lưu phiên bản mới" → hộp xác nhận (dùng `window.confirm` hoặc modal chung) nêu "Phiên bản N+1 sẽ áp dụng cho mọi giao dịch mới". Huỷ → không gọi API.
+- **AC-06.5** Thanh nút Lưu/Hoàn tác dính đáy panel (sticky) khi form dài.
+- **AC-06.6** Các công tắc luật hiển thị dạng toggle (CSS trên checkbox, vẫn là `input type=checkbox`).
 
-### US-02 — Nhận việc an toàn
-Là Analyst, tôi muốn rõ người phụ trách để không cùng nhận một việc (BR-04–06).
-- **AC-02.1:** Given New version 1; When hai Analyst claim đồng thời qua hai DB context/connection; Then một commit Assigned/owner thắng/version 2/event Claimed, bên thua 409; tải lại thấy owner. Không dùng chung EF context để chứng minh concurrency.
-- **AC-02.2:** Given claim requestId R đã commit nhưng mất response; When cùng actor replay R/payload/version cũ; Then trả kết quả commit cũ, không thêm event; đổi payload/actor dùng R trả 409.
-- **AC-02.3:** Given Analyst không owner hoặc payload giả actor/owner; When gọi lệnh xử lý Assigned/InProgress; Then 403 hoặc 400 cho field không hỗ trợ, không đổi version/owner/history; thiếu token 401.
+### US-07 Trang Mô hình AI
+- **AC-07.1** Tab mặc định là "AI giao dịch VND" (mô hình đang phục vụ Hybrid); thứ tự tab: AI giao dịch VND → Bộ dữ liệu của tôi → Dữ liệu thực ULB.
+- **AC-07.2** Tab dùng đúng ARIA: `role="tablist"`, mỗi tab `role="tab"` + `aria-selected`, nội dung `role="tabpanel"`; phím ←/→ chuyển tab.
+- **AC-07.3** Nhãn chỉ số hiển thị chuẩn: Precision, Recall, F1, PR AUC (AP), ROC AUC — không hiện key thô `prAuc`/`rocAuc`.
+- **AC-07.4** Nút "Áp dụng cho Hybrid toàn hệ thống" có bước xác nhận; bỏ inline style `marginBottom` (dùng class CSS).
 
-### US-03 — Điều tra theo vòng đời
-Là owner, tôi muốn bắt đầu/chờ/tiếp tục mà vẫn chịu trách nhiệm (BR-06–08).
-- **AC-03.1:** Given owner nhận Assigned; When Start, Wait có lý do/hạn tương lai, Resume; Then InProgress→Waiting→InProgress, giữ owner, mỗi bước tăng version/history; thiếu lý do hoặc hạn sai 400.
-- **AC-03.2:** Given New/Assigned/Closed; When gọi cạnh không cho phép gồm New→Closed, Assigned→Closed, Closed→InProgress; Then 409 transition invalid, không thay dữ liệu.
-- **AC-03.3:** Given hai UI cùng version InProgress; When một UI Wait rồi UI kia Close version cũ; Then Close 409, không đóng; UI reload, không tự gửi lại quyết định.
+### US-08 Liên kết thiết bị & Nhật ký
+- **AC-08.1** Chip người dùng trong nhóm thiết bị bấm được → mở trang Giao dịch với ô tìm kiếm = mã người dùng đó.
+- **AC-08.2** Nhật ký: có ô lọc theo hành động/người thực hiện (lọc phía client) và `details` thu chi tiết dài; hiển thị thời gian đúng định dạng vi-VN.
 
-### US-04 — Điều phối/ưu tiên
-Là Admin, tôi muốn phân công và đổi mức xử lý có lý do (BR-06/09/11).
-- **AC-04.1:** Given Assigned/InProgress/Waiting/Escalated; When Admin giao lại owner hợp lệ với reason; Then Assigned/owner mới/xóa waiting hiện hành, giữ dueAt/history; user không tồn tại 400, Analyst giao người khác 403.
-- **AC-04.2:** Given Assigned chưa Start; When Admin Release có lý do; Then New/null owner/giữ dueAt; Release từ InProgress/Waiting/Closed 409.
-- **AC-04.3:** Given Alert chưa Closed P2 có deadline D; When Admin nâng P1 rồi hạ P3; Then deadline giữ hoặc sớm hơn đúng BR-11, history cũ/mới/reason; Analyst đổi 403, đổi Closed 409.
-
-### US-05 — Theo dõi thời hạn
-Là owner, tôi muốn thời gian còn lại đúng dù giao lại hoặc chờ (BR-10–11).
-- **AC-05.1:** Given P1 tạo tại T với transaction timestamp cũ; When đọc T+14m59s và T+15m; Then dueAt=T+15m, lần đầu chưa overdue/lần sau overdue; P2/P3 đúng 60/240 phút.
-- **AC-05.2:** Given deadline D; When claim/start/wait/resume/reassign nhiều lần hoặc sửa default policy; Then D/snapshot cũ không đổi, Waiting qua D vẫn overdue, không auto Closed/Legitimate.
-- **AC-05.3:** Given đang mở có D; When Close tại D và D+1 tick trong hai fixture; Then closedWithinSla lần lượt true/false; Closed không nằm trong overdue mở, không xóa breach history.
-
-### US-06 — Chuyển cấp có tiếp nhận
-Là Admin, tôi muốn thấy việc hết hạn mà không lặp thông báo (BR-12–13).
-- **AC-06.1:** Given New owner null hoặc Waiting có owner đạt dueAt/waitingUntil; When worker quét trong ≤30 giây khi hoạt động bình thường; Then Escalated/giữ owner null hoặc cũ, đúng một event/reason/episode, có queue Admin; nhiều tick không lặp, không SMS/email.
-- **AC-06.2:** Given API dừng qua deadline rồi khởi động; When worker quét dữ liệu đã lưu; Then chưa Closed chuyển cấp tối đa một lần/episode, Closed không đổi; worker và Close đồng thời không thể cùng commit một version.
-- **AC-06.3:** Given Escalated overdue; When Admin Assign tại T; Then Assigned/episode mới/overdue vẫn true; trước T+5m không auto-escalate, từ T+5m đúng một lần nếu còn mở. Admin có thể Start/Close trước đó; deadline tương lai dùng mốc muộn hơn dueAt và hết grace.
-
-### US-07 — Đóng trung thực
-Là owner, tôi muốn ghi được chưa rõ thay vì ép chọn hợp lệ (BR-01/14).
-- **AC-07.1:** Given owner InProgress/Waiting; When Close từng cặp reason/resolution BR-14 và notes hợp lệ; Then Closed lưu actor/UTC/owner/kết luận; sai cặp, Fraud/Legitimate thiếu evidence, notes trim <5 hoặc >1000 trả 400.
-- **AC-07.2:** Given thiếu/mâu thuẫn bằng chứng; When đóng InsufficientEvidence/Unknown hoặc ConflictingEvidence/Disputed; Then đóng được, không sinh review false/đếm hợp lệ/sửa Evaluation/auto train; UI ghi đúng chưa đủ bằng chứng hoặc mâu thuẫn.
-- **AC-07.3:** Given owner khác hoặc status New/Assigned/Escalated/Closed; When Close; Then sai quyền 403, có quyền nhưng sai state 409; replay requestId thành công không thêm closure/event.
-
-### US-08 — Dấu vết/mở lại
-Là Analyst/Admin, tôi muốn xem lịch sử và tiếp tục khi có tin mới (BR-15–16).
-- **AC-08.1:** Given owner có Alert chưa Closed; When thêm note trim 5–1000 ký tự; Then append-only với actor/UTC/version trong timeline, không endpoint sửa/xóa; Analyst khác không thêm được.
-- **AC-08.2:** Given Closed có kết luận vòng trước; When Admin Reopen có lý do/owner hợp lệ; Then Assigned/Unknown/episode và SLA mới, xóa ClosureReasonCode/ClosureNotes/ClosedAt/ClosedByUserId khỏi snapshot hiện hành nhưng giữ nguyên closure/kết luận/SLA cũ trong history, không mang Waiting/Escalated hiện hành của vòng cũ; Analyst 403, replay không lặp vòng.
-- **AC-08.3:** Given một mutation commit và một rollback; When Analyst xem timeline/Admin xem audit; Then chỉ thay đổi thành công theo version/event ID, không secret/raw IP/device, audit truy cùng requestId; Analyst gọi audit hệ thống 403.
-
-### US-09 — Hàng đợi đáng tin
-Là Analyst/Admin, tôi muốn lọc công việc và biết khi dữ liệu cũ (BR-17/19).
-- **AC-09.1:** Given đủ sáu state/priority/owner/overdue; When lọc Mine/Unassigned/status/priority/overdue/search và phân trang; Then items/total cùng filter DB; mặc định ẩn Closed, sort P1→P2→P3, dueAt tăng, createdAt tăng, Id; page≥1,size 1–100, enum sai 400.
-- **AC-09.2:** Given hai phiên; When A claim/update, B polling rồi mất mạng/focus lại; Then B lấy snapshot commit mới, hiển thị last successful sync; quá 30 giây chưa đồng bộ thành công hoặc request lỗi/offline thì stale ngay, reconnect chưa bỏ badge cho đến khi tải snapshot mới thành công; response cũ không đè version mới; logout/đổi tài khoản xóa state và hủy request cũ.
-- **AC-09.3:** Given review legacy, Closed Unknown, Waiting chưa review; When xem dashboard; Then openAlerts đếm Waiting/loại Closed Unknown; ClosedUnknown riêng; pending legacy giữ công thức/nhãn rõ; REVIEW/BLOCK giữ quyết định gốc.
-
-### US-10 — Nâng cấp giữ dữ liệu
-Là chủ dự án, tôi muốn bảo toàn lịch sử và biết thay đổi API (BR-18).
-- **AC-10.1:** Given DB cũ gồm ALLOW, non-ALLOW có/không review, review trái nhau và reviewer không khớp Users; When migration/backfill rồi rerun; Then mỗi non-ALLOW một ImportedLegacy/New/Unknown, ALLOW không Alert, không mất review/giả owner/nhãn; SLA từ import; rerun không reset mốc/event.
-- **AC-10.2:** Given frontend mới/client cũ; When GET giao dịch/reviews cũ hoặc POST reviews; Then GET còn tương thích, POST 409 LEGACY_REVIEW_DISABLED có hướng dẫn/traceId; API mới không ghi bool legacy/đổi GET âm thầm.
-- **AC-10.3:** Given test hiện có RulesOnly/fallback/critical/idempotency/snapshot/listing/dashboard legacy; When triển khai sau này trên DB test; Then giữ các bất biến và thêm Alert/SLA riêng; công khai assertion cần bổ sung, không đổi kỳ vọng legacy để che lỗi.
-
-## 6. Luồng xử lý (chính / thay thế / ngoại lệ)
-
-### Ma trận chuyển trạng thái — đề xuất Q2/Q5/Q6
-
-A=owner Analyst/Admin, M=Admin, S=system. Cạnh không liệt kê bị từ chối.
-
-| Từ | Lệnh → Đến | Actor/điều kiện | Owner/SLA |
-|---|---|---|---|
-| Chưa tồn tại | Create→New | S, REVIEW/BLOCK | Null, mở SLA |
-| New | Claim→Assigned | Analyst/Admin tự nhận | Chính mình, giữ SLA |
-| New | Assign→Assigned | M chỉ định | User hợp lệ, giữ SLA |
-| Assigned | Start→InProgress | A | Giữ |
-| Assigned | Release→New | M, reason | Null, giữ SLA |
-| Assigned/InProgress/Waiting | Reassign→Assigned | M, reason | Owner mới, xóa waiting, giữ SLA |
-| InProgress | Wait→Waiting | A, reason/until | Giữ, SLA chạy |
-| Waiting | Resume→InProgress | A | Giữ, xóa waiting hiện hành |
-| New/Assigned/InProgress/Waiting | Escalate→Escalated | S theo hạn; A/M thủ công reason (New chỉ M) | Giữ owner/null, giữ SLA |
-| Escalated | Assign/TakeOver→Assigned | M, reason | Owner chỉ định/M, episode/grace mới |
-| InProgress/Waiting | Close→Closed | A, reason/resolution/notes | Giữ owner, kết thúc vòng SLA |
-| Closed | Reopen→Assigned | M, reason/owner | Vòng SLA/episode mới, giữ history |
-
-Priority/note không đổi state. Reassign trạng thái chưa Escalated phải chọn owner khác, nếu cùng owner trả 400; Escalated cho Admin tiếp nhận lại cùng owner qua Assign/TakeOver có lý do. Tất cả mutation kiểm version, actor và điều kiện; system unique escalation theo episode.
-
-**Chính:** analyze→commit đủ bộ→New→claim→Assigned→Start→InProgress→Close→Closed.
-
-**Thay thế:** InProgress→Waiting→Resume; hết hẹn/SLA→Escalated→Admin Assign→Assigned; thiếu chứng cứ có thể đóng Unknown hoặc tiếp tục Waiting; Admin Reopen khi có tin mới. Không tự chốt nhãn vì hết hạn.
-
-**Ngoại lệ:** 401 thiếu/sai token; 403 không quyền; 404 không tồn tại; 400 dữ liệu sai; 409 state/version/idempotency conflict; 503 DB tạm bận kèm Retry-After. Lỗi có code/traceId, không lộ DB. Timeout sau commit dùng requestId retry; không suy thất bại là chưa lưu. Server UTC quyết định, UI không quyết định deadline.
+## 6. Luồng chính (điều hướng)
+```mermaid
+flowchart LR
+  Hash[location.hash] -->|parse + kiểm quyền| Page
+  Nav[Nút menu] -->|set hash| Hash
+  Back[Back/Forward] -->|hashchange| Page
+  StatCard[Thẻ thống kê] -->|hash + filter| Page
+```
 
 ## 7. Dữ liệu & ràng buộc
+Không đổi dữ liệu/DTO. Bảng ánh xạ hiển thị:
+| Giá trị | Nhãn |
+|---|---|
+| ALLOW / REVIEW / BLOCK | Cho phép / Cần kiểm tra / Đề xuất chặn |
+| grocery, electronics, travel, jewelry, crypto, gambling, other | Tạp hoá, Điện tử, Du lịch, Trang sức, Tiền mã hoá, Cờ bạc, Khác |
+| precision, recall, f1, prAuc, rocAuc | Precision, Recall, F1, PR AUC (AP), ROC AUC |
 
-Mô hình logic đề xuất; Dev quyết định mapping theo Clean Architecture, không đổi framework.
-
-| Trường/đối tượng | Kiểu | Bắt buộc | Ràng buộc |
-|---|---|---|---|
-| Alert.Id | UUID PK | Có | Sinh server |
-| TransactionId/EvaluationRef | UUID FK | Có | Unique TransactionId, Evaluation tồn tại; hạn chế xóa hồ sơ dây chuyền |
-| Status | enum string | Có | Đúng sáu giá trị |
-| OwnerUserId | int FK Users | Theo state | Null chỉ New/Escalated chưa nhận; không dùng customer ID |
-| Priority/PriorityReason | P1/P2/P3, text | Có | Mapping hoặc override reason trim 5–1000 |
-| SourceType | enum | Có | Rules/Hybrid/AiUnavailableFallback/ImportedLegacy |
-| CreatedAt/OriginalEvaluatedAt/UpdatedAt | UTC | Có | Server/mốc gốc, không reset CreatedAt |
-| Version | long | Có | Khởi tạo 1, token tăng một/mutation; SQLite không có rowversion tự động |
-| Resolution | enum | Có | Unknown/Fraud/Legitimate/Disputed, không default bool false |
-| ClosureReasonCode/ClosureNotes | enum/text | Khi Closed | Cặp BR-14, trim 5–1000 |
-| ClosedAt/ClosedByUserId | UTC/int FK | Khi Closed | Server; người đóng owner |
-| EvidenceReferences | records | Fraud/Legitimate khi Close | 1–10; sourceType ManualInvestigation/InternalRecord/Other; reference 1–300, description 5–1000, capturedAt UTC không tương lai, creator server. Không upload/fetch URL/secret/PII thô; không tự xác minh nguồn |
-| WaitingType/Reason/Until | enum/text/UTC | Khi Waiting | InternalReview/ExternalInformation/Other; reason trim 5–1000; now<until≤now+7 ngày (đề xuất Q4) |
-| SlaPolicyVersion/BudgetMinutes | int | Có | Snapshot dương mỗi vòng SLA |
-| SlaStartedAt/DueAt | UTC | Có | BR-10/11; giữ từng vòng trong history |
-| HandlingEpisode/EscalatedAt/Reason | int/UTC/enum | Theo state | Episode≥1, unique event Escalated/Alert/episode |
-| EscalationEligibleAt | UTC | Có | Lúc tạo=CreatedAt; sau tiếp nhận Escalated=now+5m |
-| AlertEvent | UUID, AlertId, type, actor/system, UTC, before/after, version, reason, requestId | Mỗi mutation | Append-only; đủ snapshot SLA/owner/resolution từng vòng; thứ tự version rồi event ID |
-| AlertCommandReceipt | AlertId+RequestId unique, actor/command/hash/result/version/UTC | Lệnh người dùng commit | Cùng transaction; không secret; đề xuất giữ theo vòng đời hồ sơ |
-| AlertNote | UUID,AlertId,text,actor,UTC | Khi ghi | Trim 5–1000; append-only, link event/version |
-
-Index dự kiến: unique TransactionId; `(Status,Priority,DueAt,Id)`, `(OwnerUserId,Status,DueAt)`, `(Status,DueAt)`, `(AlertId,Version)` cho timeline; receipt unique riêng. Count/filter tại DB, không cắt mẫu 10.000 rồi tính tổng. Validation server là cổng cuối; DB bảo vệ FK/unique/compare-and-swap. Tham chiếu snapshot Evaluation bất biến, không nhân bản toàn bộ snapshot trong mọi event.
-
-## 8. Phân tích tác động (file/module/bảng/API)
-
-### Module dự kiến
-
-Đường dẫn backend dưới service/layer mục 1; đây là dự kiến, chưa tạo code.
-
-| Mã | File/module | Tác động |
+## 8. Phân tích tác động
+| File | Thay đổi | Ghi chú |
 |---|---|---|
-| M1 | Domain/Entities, Domain/Repositories/IFraudRepository.cs | Alert/event/note/receipt, enums và invariant; Domain không EF/HTTP |
-| M2 | Application/Features/Transactions/Services/DetectionService.cs, Infrastructure/Repositories/FraudRepository.cs | Tạo bộ nguyên tử, giữ idempotency |
-| M3 | Application/Features/Alerts/Commands | Claim/start/wait/resume/assign/release/priority/escalate/close/reopen/note; validators/owner |
-| M4 | Infrastructure/Persistence/FraudDbContext.cs, Configurations, Migrations, repository | Bảng/FK/index/concurrency/receipt/transaction; migration mới |
-| M5 | Alert controller mới, TransactionsController.cs, Program.cs, Shared.Security/Permissions/FraudPermissions.cs | Policies/DI/principal→UserId/lỗi/legacy write |
-| M6 | Infrastructure worker mới, clock port Application | Quét SLA/restart recovery, cùng invariant/transaction, không broker |
-| M7 | Query/DTO Alert mới; Front-end/src/App.tsx, feature Alerts mới, shared/services/api.ts | Queue/filter/timeline/action/Unknown/Disputed; tách detail Alert với transaction |
-| M8 | FraudRepository.StatsAsync, OperationsController.cs, Stats DTO/UI | Counter Alert riêng, giữ legacy/risk decisions |
-| M9 | Migration/backfill, ReviewTransactionCommand.cs, frontend review services | Không giả nhãn cũ, chặn ghi legacy theo Q7 |
+| `Front-end/src/App.tsx` | Hash routing, sidebar/header, heading, actions, tổng quan, giao dịch | File layout — bắt buộc sửa |
+| `Front-end/src/styles.css` | focus-visible, nhóm menu, chip môi trường, toggle, sticky bar, thẻ bấm được, modal | CSS toàn cục — bắt buộc sửa, chỉ thêm/sửa class liên quan |
+| `Front-end/src/components/common.tsx` | Thêm `Modal`/hook đóng Esc + focus trap, nhãn quyết định | Dùng chung — thêm mới, không đổi chữ ký `Badge`/`Empty` |
+| `features/transactions/_components/*` | Form, Detail; có thể tạo `transaction-table.tsx`, `demo-dialog.tsx` | Riêng tính năng |
+| `features/rules/_components/rules-form.tsx` | US-06 | Riêng |
+| `features/ai/_components/ai-panel.tsx`, `ai-workspace.tsx` | US-07 | Riêng |
+| `features/alerts/_components/alert-queue.tsx` | Bỏ nút "Tải lại" trong panel → nhận prop/ref reload; phân trang | Chỉ phần UI nhỏ |
+Không đổi: backend, AI service, `shared/services/api.ts` (trừ thêm hàm format nếu cần), `package.json`.
 
-### API đề xuất
-
-- `GET /api/alerts?status=&priority=&owner=mine|unassigned|<userId>&overdue=&search=&page=&size=` trả `{items,total,page,size,serverNow}`. Search≤100 ký tự; AlertId/TransactionId khi UUID hợp lệ, UserId/Merchant theo text; sort AC-09.1. Owner cụ thể chỉ Admin; Analyst mine/unassigned/all workspace.
-- `GET /api/alerts/{id}` trả Alert, đánh giá gốc/reference, timeline phân trang, version/dueAt/serverNow/allowedActions. Commands vẫn kiểm quyền lại.
-- `POST /api/alerts/{id}/claim|start|wait|resume|assign|release|priority|escalate|close|reopen|notes`: luôn `{requestId,expectedVersion,...fields}`; actor server. Claim chính mình; assign/reopen ownerUserId; close reason/resolution/notes/evidence; wait type/reason/until. Không endpoint set state tùy ý.
-- Mutation trả 200 `{alert,appliedVersion,replayed}`; replay có thể là version cũ đã commit, UI tải snapshot hiện tại nếu cần. Lỗi `{error,code,traceId,currentVersion?}`; không tiết lộ dữ liệu ngoài quyền, chỉ trả currentVersion sau kiểm quyền.
-- `GET /api/alerts/stats`: tổng state/priority/owner, openAlerts/overdue/ClosedUnknown/ClosedDisputed, asOf UTC; công bố rõ phạm vi filter. Dashboard hiện tại có thể thêm trường, không đổi kiểu/nghĩa trường cũ.
-- Giữ GET transaction/export/reviews; optional alertId additive, không thay Transaction.Id thành AlertId. UI mới không gọi POST boolean review. Không map Unknown/Disputed sang ReviewRequest.
-
-### Migration/backfill và phát hành dự kiến
-
-1. Khi triển khai sau này, backup DB, kiểm migration trên bản sao; baseline counts/checksum giao dịch/đánh giá/review/audit. Không chạy smoke ghi dữ liệu trên DB thật.
-2. Thêm schema/index/constraint, backfill có migration ID/checkpoint và unique TransactionId; event ImportedLegacy cùng commit. Rerun bỏ qua Alert có sẵn, không reset SLA/mốc. Dữ liệu lớn phải đo thời gian/dung lượng/cửa sổ trước deploy.
-3. Reviewer cũ không khớp Users giữ source text; không tạo user giả/gán Admin. Review trái nhau chỉ thông tin legacy, không latest bool→kết luận hiện hành.
-4. Đối soát mọi non-ALLOW đúng một Alert, ALLOW không Alert, count/hash gốc không đổi, FK không orphan, không tự Closed. Chỉ bật worker sau backfill; backlog import có thể hết hạn đồng loạt, phải chốt Q7 và kiểm lượng trước deploy.
-5. Backend/frontend phát hành phối hợp: POST review bị chặn là thay đổi có chủ ý, không gọi tương thích ghi hoàn toàn. GET/trường stats cũ còn và gắn nhãn legacy.
-6. Rollback ứng dụng phải dừng worker và giữ bảng/history mới, không chạy Down xóa điều tra phát sinh. Restore backup cần đối soát điều tra sau backup. Lần này không thực hiện các bước phát hành.
-
-## 9. Yêu cầu phi chức năng
-
-- DB là nguồn owner/version; unique/FK/transaction qua nhiều connection. EvaluationGate chỉ xử lý giao dịch trong một process, không thay concurrency Alert.
-- **Mục tiêu hiệu năng đề xuất, chưa đo:** SQLite test 100.000 Alert, page 20, 10 client đọc+2 mutation; máy 4 vCPU/8GB/SSD, warm-up 30s rồi đo 5 phút; p95 list/detail/mutation≤1s (không tính AI/mạng ngoài). Count toàn DB, tránh N+1. Ghi điều kiện/kết quả; không hứa đạt khi chưa chạy.
-- Worker hoạt động bình thường commit escalation≤30s sau mốc đủ điều kiện; restart quét backlog kỳ đầu. Batch lớn cần metric oldest overdue/escalation lag, đo năng lực trước cam kết. Worker retry, không dùng log thay persisted event.
-- Kiểm quyền server mọi command; actor không từ body; không token/password/raw IP/device trong history/log. Notes render text escape, không HTML. Scope một workspace, chưa hứa multi-tenant.
-- Logs traceId/requestId/AlertId/command/conflict/error/latency; metrics open/overdue/worker last success/escalation lag. Audit cùng commit, rollback không có event thành công.
-- UI tiếng Việt, enum API ổn định; UTC lưu, hiển thị múi giờ trình duyệt có thông tin timezone; state/priority/SLA có nhãn ngoài màu. Dialog labels/focus/bàn phím; refresh không mất draft note hoặc tự gửi quyết định stale.
-- Poll visible 10s và refresh mutation/reconnect; hiển thị last-sync/stale. Dùng tên “cập nhật định kỳ”, chưa quảng bá realtime push.
-- Không thêm state framework, MediatR/AutoMapper hoặc hạ tầng trái CLAUDE.md; không tự train từ kết luận Alert.
+## 9. Phi chức năng
+- `npm run build` (tsc strict) phải xanh, không warning TS mới; CI giữ xanh.
+- Truy cập: thao tác được bằng bàn phím toàn bộ các luồng trên.
+- Responsive: không vỡ bố cục ở 375px, 768px, 1280px.
 
 ## 10. Giả định
+- Frontend chưa có framework test; kiểm thử bằng `npm run build` + kịch bản kiểm thử thủ công/ trình duyệt ghi trong `04-test-report.md`. Không thêm Vitest/Playwright (BR-02).
+- Giữ font, bảng màu hiện tại.
 
-- A1: một workspace, Admin/Analyst; không thêm quản trị tài khoản/khóa user. Nếu sau này deactivate user phải chặn assign và bàn giao; hiện chưa có IsActive, không giả field đó tồn tại.
-- A2: Alert MVP, chưa full Case. ALLOW có khiếu nại muộn cần feature tạo thủ công ở giai đoạn sau.
-- A3: priority/SLA 15/60/240m, grace 5m, waitingUntil≤7 ngày, poll 10s là đề xuất demo cần chốt, không SLA thật.
-- A4: Closed Unknown nghĩa kết thúc công việc chưa rõ thật/giả. Chủ dự án có thể yêu cầu luôn Waiting/Escalated thay vì Closed — Q5.
-- A5: evidence reference nhập tay tối thiểu, chưa xác thực nguồn độc lập. Không triển khai nhãn ground truth/FP/FN/precision hoặc train trong scope này.
-- A6: chưa đặt retention/xóa dữ liệu mới; đề xuất giữ history/receipt, cần chính sách trước production. Không sửa DB demo khi làm BA.
+## 11. Câu hỏi mở (đã có mặc định)
+- Q1: Chuyển khối Dữ liệu mô phỏng thành modal? → Mặc định: **Có** (AC-04.1).
+- Q2: Hash routing thay vì router lib? → Mặc định: **hash thuần** (BR-02).
+- Q3: Xác nhận khi lưu luật bằng `window.confirm`? → Mặc định: dùng modal chung của `common.tsx` cho đồng bộ.
 
-## 11. Câu hỏi mở (kèm phương án đề xuất)
-
-| Mã | Quyết định cần trả lời trước Dev | Mặc định đề xuất và ảnh hưởng |
+## 12. Ma trận truy vết
+| AC | Module | Kiểm thử dự kiến |
 |---|---|---|
-| Q1 | Trigger Alert nào? Một Alert/giao dịch đủ không? | REVIEW+BLOCK kể cả fallback; một Alert/Evaluation; chưa ALLOW/thủ công/gộp nhiều giao dịch. ALLOW báo muộn ở feature sau. |
-| Q2 | Admin kiêm trưởng nhóm? Ai giao lại/giải phóng/nhận escalation? | Admin điều phối; Analyst claim New và chỉ sửa việc mình. Escalated giữ owner cũ/null, Admin nhận/giao. Cả hai role xem workspace queue. |
-| Q3 | Mức ưu tiên/mapping/deadline cụ thể? Fallback AI có được P3? | P1 BLOCK/15m, P2 REVIEW/60m, P3 fallback/240m. Fallback có thể cần P2/P1 nếu rủi ro cao. Nâng rút hạn, hạ không kéo dài. |
-| Q4 | SLA 24/7 hay giờ làm? Waiting dừng không? Chuyển cấp lặp thế nào? | 24/7, Waiting không dừng; hết waitingUntil (≤7 ngày) hoặc SLA chuyển cấp; tiếp nhận lại grace 5m nhưng vẫn overdue. Chưa SLA phản hồi riêng. |
-| Q5 | Ai đóng? Cho Closed Unknown/Disputed? Mức bằng chứng nào? | Owner từ InProgress/Waiting; Admin nhận lại trước khi đóng hộ. Cho Unknown/Disputed với lý do; Fraud/Legitimate có nguồn+reference, chưa ground truth độc lập. Nếu chưa rõ phải luôn mở thì đổi sang Waiting/Escalated. |
-| Q6 | Reopen có trong MVP? Ai làm, hạn tính lại thế nào? | Admin mở thành Assigned, chọn owner, Unknown/vòng SLA mới; giữ kết luận/SLA cũ, chưa maker-checker. |
-| Q7 | Backfill mọi non-ALLOW hay chỉ chưa review/từ cutover? Chấp nhận ngừng POST review cũ? | Mọi non-ALLOW thành New/Unknown từ import; giữ reviews legacy, không tự Closed. POST 409, GET còn, stats Alert riêng. Có thể backlog/quá hạn đồng loạt, cần chốt lượng trước deploy. |
-| Q8 | Cập nhật định kỳ/nội bộ đủ hay bắt buộc push/email? Chấp nhận ngưỡng stale nào? | Poll 10s+refresh sau thao tác/reconnect, queue Admin; stale khi quá 30s chưa sync thành công hoặc request lỗi/offline, chỉ bỏ sau snapshot mới thành công. Chưa SignalR/SSE/email/webhook. Nếu push bắt buộc phải bổ sung AC commit/reconnect/đối soát. |
+| AC-01.x | App.tsx, styles.css | TC điều hướng, F5, Back, Analyst/Admin, mobile 375px |
+| AC-02.x | App.tsx, alert-queue, styles.css | TC nút làm mới, thẻ thống kê, Tab focus |
+| AC-03.x | App.tsx | TC tổng quan 5 dòng + link |
+| AC-04.x | App.tsx / transaction-table, demo-dialog | TC lọc, phân trang, demo modal, bàn phím |
+| AC-05.x | common.tsx, transaction-form, transaction-detail | TC Esc, click ngoài, focus trả về, busy không đóng |
+| AC-06.x | rules-form | TC dirty, hoàn tác, xác nhận huỷ/đồng ý |
+| AC-07.x | ai-panel, ai-workspace | TC tab mặc định, phím mũi tên, nhãn chỉ số, xác nhận |
+| AC-08.x | App.tsx | TC chip → tìm kiếm, lọc nhật ký |
 
-Người dùng có thể chấp nhận mặc định Q1–Q8 và chỉ rõ mục muốn đổi. Đây chỉ là đầu ra BA, chưa chuyển Dev/Tester/QA/deploy.
+## 13. Quyết định BA cho câu hỏi của Design (19/11/2026)
+- **D-01 (AC-01.6):** Header hiển thị breadcrumb "Nhóm menu › Tên trang"; H1 giữ tên trang. "Không lặp" nghĩa là không có tiêu đề thứ ba và không có eyebrow. Thiết kế của Design được chấp nhận.
+- **D-02 (AC-05):** Đợt này AC-05 áp dụng cho modal Tạo giao dịch, Chi tiết giao dịch, Dữ liệu mô phỏng và hai ConfirmDialog mới. **AlertInspector ngoài phạm vi** — không sửa.
+- **D-03 (AC-06.1):** Nghiệm thu theo nội dung và nhánh: mọi notice đang render (theo RiskSignals/LegacyScore) gom vào một `details`, nội dung giữ nguyên; dòng ngưỡng tham khảo nằm ngoài.
+- Người dùng đã đồng ý sửa file dùng chung `App.tsx`, `styles.css`, `components/common.tsx` và làm toàn bộ US-01 → US-08.
 
-## 12. Ma trận truy vết (AC ↔ module dự kiến ↔ test case dự kiến)
+## 14. Bổ sung 19/11/2026 — US-09 Giao diện mềm mại, đa sắc (yêu cầu người dùng)
+Người dùng thấy giao diện "cứng ngắc", muốn mềm mại hơn và tông màu đa dạng hơn. Phạm vi: **chỉ thị giác** (CSS + className/biến), không đổi bố cục thông tin, luồng, chữ nghiệp vụ hay hành vi đã nghiệm thu ở US-01..US-08.
 
-**Toàn bộ TC là kế hoạch, chưa có test Alert/chưa chạy lần này.** M1–M9 tại mục 8. Đề xuất file `AlertWorkflowTests.cs`, `AlertConcurrencyTests.cs`, `AlertSlaTests.cs`, `AlertMigrationTests.cs`, API integration DB tạm và UI E2E; không ghi “đã pass” cho kế hoạch.
+- **BR-07** Màu trạng thái nghiệp vụ giữ ngữ nghĩa: ALLOW = xanh lá, REVIEW = hổ phách, BLOCK = đỏ/coral. Màu trang trí mới không được trùng nghĩa gây hiểu nhầm (vd không dùng đỏ cho thẻ trang trí).
+- **BR-08** Tương phản chữ/nền ≥ 4.5:1 (WCAG AA) cho chữ thường; focus-visible vẫn rõ.
+- **AC-09.1** Bảng màu mở rộng: ngoài màu thương hiệu teal, có ít nhất 4 màu nhấn (vd indigo/tím, xanh trời, hổ phách, hồng/coral) định nghĩa bằng biến CSS trong `:root`; không hardcode hex trong TSX.
+- **AC-09.2** Mềm mại: bo góc lớn hơn (panel/modal ~16px, control ~10px, nút dạng bo tròn), bóng đổ mềm nhiều lớp thay cho viền cứng, nền trang có gradient nhẹ, khoảng cách thoáng hơn.
+- **AC-09.3** Chuyển động: hover/active của nút, thẻ, hàng bảng, menu có transition 150–250ms (nâng nhẹ/đổi nền); modal/toast xuất hiện có fade/scale; tôn trọng `prefers-reduced-motion: reduce` (tắt animation).
+- **AC-09.4** Thẻ thống kê Tổng quan mỗi thẻ một tông màu riêng (icon + nền gradient nhạt); biểu đồ dùng màu từ biến mới; sidebar dùng gradient tối dịu (không phẳng một màu), mục menu active có nền màu nhấn bo tròn.
+- **AC-09.5** Badge quyết định, chip, tab, toggle, input đồng bộ phong cách mới (bo tròn, nền pastel).
+- **AC-09.6** Giữ responsive 375/768/1280px, không tràn ngang; build xanh.
+File dự kiến: `Front-end/src/styles.css` (chính); chỉ đổi className trong TSX khi thật cần cho màu theo thẻ (vd `stat-card tone-indigo`).
 
-| AC | BR | Module | Test case dự kiến |
-|---|---|---|---|
-| AC-01.1 | 01,02,09 | M1,M2,M4 | TC-A01: RulesOnly/Hybrid/ALLOW/REVIEW/BLOCK/fallback, nhiều rule một Alert |
-| AC-01.2 | 03 | M2,M4 | TC-A02: 100 replay/conflict payload/count bộ dữ liệu |
-| AC-01.3 | 03 | M2,M4 | TC-A03: inject failure trước commit, rollback/retry |
-| AC-02.1 | 04,06 | M3,M4,M5 | TC-A04: SQLite file tạm/hai connection, race claim 200/409, một owner/event |
-| AC-02.2 | 05 | M3,M4 | TC-A05: mất response/replay version cũ/đổi actor/payload |
-| AC-02.3 | 04,06 | M3,M5 | TC-A06: API owner khác/actor giả/thiếu token 403/400/401 |
-| AC-03.1 | 07,08 | M1,M3,M7 | TC-A07: workflow start/wait/resume, biên reason/until |
-| AC-03.2 | 07 | M1,M3 | TC-A08: bảng toàn bộ cặp chuyển trạng thái bị cấm |
-| AC-03.3 | 04 | M3,M4,M7 | TC-A09: hai tab, stale close sau wait, không tự retry |
-| AC-04.1 | 06,07 | M3,M4,M5 | TC-A10: reassign mọi state hợp lệ, user thiếu/role sai |
-| AC-04.2 | 06,07 | M1,M3 | TC-A11: release Assigned, từ chối state khác, dueAt giữ |
-| AC-04.3 | 09,11 | M3,M6 | TC-A12: clock nâng/hạ priority, min deadline, role/Closed denial |
-| AC-05.1 | 10 | M1,M6,M7 | TC-A13: clock trước/tại hạn P1/2/3, eventTime cũ |
-| AC-05.2 | 10,11 | M3,M6 | TC-A14: clock Waiting/reassign/policy không reset/pause |
-| AC-05.3 | 11,17 | M3,M6,M8 | TC-A15: Close tại D/D+tick, breach history/counter |
-| AC-06.1 | 06,08,12 | M4,M6,M7 | TC-A16: worker New/Waiting, deadline cùng lúc, owner, nhịp 30s/unique episode |
-| AC-06.2 | 04,12 | M3,M4,M6 | TC-A17: restart và hai connection race worker/close |
-| AC-06.3 | 13 | M3,M6 | TC-A18: clock Admin tiếp nhận, grace 5m, overdue, một event/episode |
-| AC-07.1 | 14 | M1,M3,M7 | TC-A19: bốn cặp reason/resolution, evidence, notes trim 4/5/1000/1001 |
-| AC-07.2 | 01,14,17 | M3,M7,M8 | TC-A20: Unknown/Disputed, không false review/sửa Evaluation/train |
-| AC-07.3 | 05,07,14 | M3,M5 | TC-A21: close sai owner/state, replay không thêm closure |
-| AC-08.1 | 16 | M3,M4,M7 | TC-A22: note boundary/owner/Closed/append-only, escape script |
-| AC-08.2 | 15 | M3,M4,M6 | TC-A23: reopen giữ vòng trước, vòng mới Unknown, role/requestId |
-| AC-08.3 | 16 | M4,M5,M7 | TC-A24: rollback/audit permissions/redaction/timeline order |
-| AC-09.1 | 17,19 | M4,M7 | TC-A25: filter/count/sort/page/size/enum/search biên |
-| AC-09.2 | 04,19 | M5,M7 | TC-A26: UI hai phiên/poll/reconnect/response đảo thứ tự/đổi user |
-| AC-09.3 | 17 | M8 | TC-A27: dashboard ClosedUnknown/Waiting/legacy, count toàn DB |
-| AC-10.1 | 18 | M4,M9 | TC-A28: migration fixture cũ đủ nhánh, rerun/checkpoint/count/hash/FK |
-| AC-10.2 | 18 | M5,M7,M9 | TC-A29: GET/export/review cũ, POST 409, frontend dùng Alert |
-| AC-10.3 | 01,03,17 | M2,M8,M9 | TC-A30: suite regression hiện có + assertion Alert mới có giải thích |
+## 15. Bổ sung 19/11/2026 (2) — Nghiệp vụ N1/N3/N4, menu ngang, màu chủ đạo xanh dương
+Người dùng yêu cầu sửa N1, N3, N4; đổi menu sang **nằm ngang**; **màu chủ đạo xanh dương**. US-09 (mềm mại, đa sắc) vẫn giữ — chỉ thay màu chủ đạo teal bằng xanh dương. Vòng test US-09 trước đã dừng, sẽ kiểm lại sau thay đổi này. Không sửa backend (N2, N5 để đợt sau).
 
-### Test hiện có cần giữ/mở rộng sau triển khai
+### US-10 Thẻ thống kê phản ánh đúng phương pháp hiện hành (N1)
+Bối cảnh: phương pháp RiskSignals không bao giờ tự BLOCK; `stats.block` chỉ đến từ dữ liệu chấm điểm cũ (LegacyScore). Thẻ "Đề xuất chặn" ở vị trí nổi bật gây hiểu nhầm hệ thống đang chặn.
+- **AC-10.1** Tổng quan có 4 thẻ: Giao dịch đã phân tích · Đề xuất cho phép (ALLOW) · **Cần kiểm tra (REVIEW)** dùng `stats.review` (tông hổ phách, bấm → `#/transactions?decision=REVIEW`) · Cảnh báo đang mở (bấm → `#/alerts`).
+- **AC-10.2** Số BLOCK không mất: hiển thị thành dòng phụ trong panel "Trạng thái hệ thống" hoặc meta của thẻ REVIEW: "BLOCK (chấm điểm cũ, chỉ lịch sử): N" — bấm được → `#/transactions?decision=BLOCK`. Giữ disclaimer "BLOCK ≠ gian lận xác nhận".
+- **AC-10.3** Tông màu thẻ: rose không còn dùng cho thẻ chính (BR-07); REVIEW = amber, cảnh báo mở = một màu nhấn khác (vd violet/sky) để 4 thẻ vẫn 4 tông.
 
-- `DetectionTests.cs`: `RulesOnlyNeverCallsAiAndPersistsNullScore`, `UnavailableAiDoesNotFailOpen`, `CriticalRuleCannotBeDilutedByModel`, `IdempotentReplayDoesNotAddHistoryAndConflictingReplayFails`, `SnapshotKeepsRuleVersionAfterPolicyChanges`; bổ sung Alert khi phù hợp TC-A01/A02/A30. AmountBoundaries/FeatureHistory/Hmac bảo vệ scoring/PII, không chứng minh workflow Alert.
-- `ReviewRegressionTests.cs`: `ListingUsesTwoQueriesRegardlessOfPageSize`, `DashboardCountsAllRowsAndReviewsBeyondTheChartSample` bảo vệ list/stats legacy; thêm suite Alert riêng, giữ tổng toàn DB. `GateAllowsUnrelatedWorkAndCancellationReleasesPartialLocks`, `GateSerializesEverySharedResource` kiểm gate giao dịch một process, không chứng minh claim Alert hai DB connection.
-- Hai file hiện có chưa có test sáu trạng thái/owner/SLA/Closed Unknown/backfill Alert. Dev/Tester cần hiện thực TC-A01–A30 sau khi được duyệt; QA đối chiếu từng AC và phân biệt kết quả chạy thực tế với kế hoạch.
+### US-11 Trạng thái API thật (N3)
+- **AC-11.1** Dòng "ASP.NET Core API" lấy từ `GET /health` (đã proxy trong Vite; trả `{status:"healthy", ...}`): "Đã kết nối" (xanh) khi 200 + `status==="healthy"`; "Mất kết nối" (đỏ/rose) khi lỗi mạng/khác 200; "Đang kiểm tra…" khi chưa có kết quả. Gọi khi vào Tổng quan và khi bấm Làm mới; hủy request khi rời trang (AbortController như code hiện có).
+- **AC-11.2** Có thể hiển thị thêm `featureSchemaVersion` từ /health ở dòng phụ (tùy chọn).
+- Gọi qua `fetch("/health")` không cần token (endpoint public) — đặt hàm trong `shared/services/api.ts` hoặc gọi trực tiếp trong App; không đổi `api()`.
+
+### US-12 Mặc định cách phân tích theo trạng thái AI (N4)
+- **AC-12.1** Mở form Tạo giao dịch: nếu `aiStatus === "Ready"` → mặc định "Luật kết hợp AI (Hybrid)"; ngược lại mặc định "Chỉ dùng luật (RulesOnly)" và hiện ghi chú ngắn dưới ô: "AI chưa sẵn sàng — giao dịch Hybrid sẽ giữ quyết định luật và chuyển ALLOW thành REVIEW."
+- **AC-12.2** Người dùng vẫn đổi được lựa chọn; payload, idempotency (`submission` ref) giữ nguyên. Khi chọn Hybrid lúc AI chưa sẵn sàng, ghi chú trên vẫn hiển thị.
+- **BR-09** Không đổi quy tắc Hybrid ở backend (AI lỗi → giữ quyết định luật, ALLOW→REVIEW, MlScore=null).
+
+### US-13 Menu nằm ngang (top navigation)
+- **AC-13.1** Bỏ sidebar dọc. Thanh trên cùng (sticky) gồm: logo trái · các mục menu ngang (giữ 3 nhóm: Vận hành | Cấu hình | Quản trị, phân cách bằng vạch/khoảng trống hoặc nhãn nhỏ) · bên phải chip môi trường + avatar/tên/vai trò + nút Đăng xuất riêng.
+- **AC-13.2** Giữ nguyên: hash routing, `aria-current="page"`, badge số cảnh báo mở trên mục "Hàng đợi cảnh báo", ẩn Nhật ký với Analyst, H1 nhận focus khi đổi trang, breadcrumb "Nhóm › Trang" (có thể chuyển xuống ngay trên H1).
+- **AC-13.3** Mục active: nền xanh dương nhạt bo tròn (pill) + chữ xanh dương đậm, hoặc gạch chân dày; hover có transition.
+- **AC-13.4** Responsive: ≤1150px menu ngang cuộn ngang trong thanh hoặc thu gọn chữ; ≤768px thay bằng nút "☰ Menu" (button `aria-expanded`, `aria-controls`) mở danh sách thả xuống/ngăn kéo; Esc đóng; chọn mục thì đóng. Không tràn ngang trang ở 375px. Bấm avatar không đăng xuất.
+- **AC-13.5** Nội dung trang dùng toàn bộ chiều rộng (bỏ `margin-left` của sidebar), giữ max-width hợp lý cho khối nội dung (vd 1440px, căn giữa).
+
+### US-14 Màu chủ đạo xanh dương
+- **AC-14.1** `--c-brand`/`--c-primary` chuyển sang xanh dương (gợi ý blue-600 `#2563eb`, hover blue-700 `#1d4ed8`, nền nhạt blue-50/100), chữ trắng trên nút primary ≥4.5:1. Nút primary gradient blue-600 → indigo/sky-700 (nếu dùng gradient phải đạt tương phản ở cả hai đầu).
+- **AC-14.2** Thanh menu trên: nền trắng/kính mờ hoặc gradient xanh dương đậm (chọn một, nêu lý do); focus ring xanh dương; logo dùng xanh dương.
+- **AC-14.3** Giữ đa sắc của US-09 (indigo, sky, amber, mint, rose…) làm màu nhấn; ALLOW xanh lá, REVIEW hổ phách, BLOCK đỏ giữ nguyên ngữ nghĩa (BR-07); tương phản BR-08.
+- **AC-14.4** Trang đăng nhập đồng bộ màu xanh dương.
+
+### Tác động
+`Front-end/src/App.tsx` (shell/menu, thẻ thống kê, /health, prop mode cho form), `Front-end/src/styles.css`, `features/transactions/_components/transaction-form.tsx` (ghi chú AI), `features/auth/_components/login-form.tsx` chỉ className nếu cần, `shared/services/api.ts` (thêm hàm `checkHealth` nếu cần — không đổi hàm có sẵn). Không sửa backend.

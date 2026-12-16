@@ -1,16 +1,21 @@
-import { LoaderCircle, ScanLine, X } from "lucide-react";
+import { LoaderCircle, ScanLine } from "lucide-react";
 import { useRef, useState } from "react";
-import { type Evaluation } from "../../../shared/services/api";
+import { Modal } from "../../../components/common";
+import { money, type Evaluation } from "../../../shared/services/api";
 import { transactionConstraints } from "../_schema/schema";
 import { analyzeTransaction } from "../_services/services";
 export function TransactionForm({
   mode,
+  aiStatus,
   onClose,
   onSuccess,
+  onBusyChange,
 }: {
   mode: string;
+  aiStatus: string;
   onClose: () => void;
   onSuccess: (t: Evaluation) => void;
+  onBusyChange: (busy: boolean) => void;
 }) {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
@@ -18,57 +23,57 @@ export function TransactionForm({
     [analysisMode, setAnalysisMode] = useState(mode);
   const submission = useRef<{ body: string; id: string } | null>(null);
   return (
-    <div className="overlay">
-      <section className="modal" role="dialog" aria-modal="true" aria-labelledby="create-transaction-title">
-        <div className="modal-heading">
-          <div>
-            <h2 id="create-transaction-title">Tạo giao dịch mới</h2>
-            <p>
-              Nhập thông tin riêng · {analysisMode === "RulesOnly"
-                ? "Chỉ dùng luật nghiệp vụ"
-                : "Kết hợp luật và AI"}{" "}
-              · VND
-            </p>
-          </div>
-          <button onClick={onClose} aria-label="Đóng" disabled={busy}>
-            <X />
-          </button>
-        </div>
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const f = new FormData(e.currentTarget);
-            setBusy(true);
-            setError("");
-            const request = {
-              userId: f.get("userId"),
-              amount: Number(amount),
-              currency: "VND",
-              merchant: f.get("merchant"),
-              category: f.get("category"),
-              country: f.get("country"),
-              deviceId: f.get("device"),
-              ipAddress: f.get("ip"),
-              mode: analysisMode,
-              ...(f.get("timestamp") ? { timestamp: new Date(String(f.get("timestamp"))).toISOString() } : {}),
-            };
-            const body = JSON.stringify(request);
-            if (submission.current?.body !== body)
-              submission.current = { body, id: crypto.randomUUID() };
-            try {
-              onSuccess(
-                await analyzeTransaction({
-                  ...request,
-                  id: submission.current.id,
-                }),
-              );
-            } catch (e) {
-              setError((e as Error).message);
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
+    <Modal
+      title="Tạo giao dịch mới"
+      labelledBy="create-transaction-title"
+      busy={busy}
+      onClose={onClose}
+    >
+      <p className="helper">Nhập thông tin để tạo và phân tích giao dịch.</p>
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          const f = new FormData(e.currentTarget);
+          if (busy) return;
+          setBusy(true);
+          onBusyChange(true);
+          setError("");
+          const request = {
+            userId: f.get("userId"),
+            amount: Number(amount),
+            currency: "VND",
+            merchant: f.get("merchant"),
+            category: f.get("category"),
+            country: f.get("country"),
+            deviceId: f.get("device"),
+            ipAddress: f.get("ip"),
+            mode: analysisMode,
+            ...(f.get("timestamp")
+              ? {
+                  timestamp: new Date(String(f.get("timestamp"))).toISOString(),
+                }
+              : {}),
+          };
+          const body = JSON.stringify(request);
+          if (submission.current?.body !== body)
+            submission.current = { body, id: crypto.randomUUID() };
+          try {
+            onSuccess(
+              await analyzeTransaction({
+                ...request,
+                id: submission.current.id,
+              }),
+            );
+          } catch (e) {
+            setError((e as Error).message);
+          } finally {
+            setBusy(false);
+            onBusyChange(false);
+          }
+        }}
+      >
+        <fieldset disabled={busy} className="transaction-fields">
+          <legend>Thông tin giao dịch</legend>
           <div className="form-grid">
             <label>
               Người dùng
@@ -82,6 +87,7 @@ export function TransactionForm({
             <label>
               Số tiền VND
               <input
+                aria-describedby="amount-preview"
                 type="number"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
@@ -91,6 +97,11 @@ export function TransactionForm({
                 max={transactionConstraints.amount.max}
                 required
               />
+              <small id="amount-preview">
+                {amount !== "" && Number.isFinite(Number(amount))
+                  ? `= ${money(Number(amount))}`
+                  : "Nhập số tiền bằng VND"}
+              </small>
             </label>
             <label>
               Merchant
@@ -105,18 +116,34 @@ export function TransactionForm({
               Nhóm merchant
               <select name="category">
                 {[
-                  "grocery",
-                  "electronics",
-                  "travel",
-                  "jewelry",
-                  "crypto",
-                  "gambling",
-                  "other",
-                ].map((c) => (
-                  <option key={c}>{c}</option>
+                  ["grocery", "Tạp hoá"],
+                  ["electronics", "Điện tử"],
+                  ["travel", "Du lịch"],
+                  ["jewelry", "Trang sức"],
+                  ["crypto", "Tiền mã hoá"],
+                  ["gambling", "Cờ bạc"],
+                  ["other", "Khác"],
+                ].map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
                 ))}
               </select>
             </label>
+            <label>
+              Thời gian giao dịch
+              <input
+                aria-describedby="timestamp-help"
+                name="timestamp"
+                type="datetime-local"
+                step="1"
+              />
+            </label>
+          </div>
+        </fieldset>
+        <fieldset disabled={busy} className="transaction-fields">
+          <legend>Thông tin truy cập</legend>
+          <div className="form-grid">
             <label>
               Quốc gia
               <input
@@ -144,29 +171,62 @@ export function TransactionForm({
                 maxLength={45}
               />
             </label>
-            <label>
-              Thời gian giao dịch
-              <input name="timestamp" type="datetime-local" step="1" />
-              <small>
-                Để trống để lấy thời gian hiện tại; nhập theo giờ trên máy của bạn.
-                Có thể nhập đến giây; các giao dịch cùng thời điểm không được tính là chuỗi.
-              </small>
-            </label>
+          </div>
+        </fieldset>
+        <fieldset disabled={busy} className="transaction-fields">
+          <legend>Cách phân tích</legend>
+          <div className="form-grid">
             <label>
               Cách phân tích
-              <select value={analysisMode} onChange={e => setAnalysisMode(e.target.value)}>
-                <option value="RulesOnly">Chỉ dùng luật</option>
-                <option value="Hybrid">Luật kết hợp AI giao dịch VND</option>
+              <select
+                aria-describedby={
+                  aiStatus !== "Ready" ? "analysis-mode-note" : undefined
+                }
+                value={analysisMode}
+                onChange={(e) => setAnalysisMode(e.target.value)}
+              >
+                <option value="RulesOnly">Chỉ dùng luật (RulesOnly)</option>
+                <option value="Hybrid">Luật kết hợp AI (Hybrid)</option>
               </select>
             </label>
           </div>
-          {error && <div className="error" role="alert">{error}</div>}
-          <p className="helper">
-            Khi lưu, giao dịch được phân tích và thêm vào danh sách. Kết quả REVIEW hoặc BLOCK sẽ tạo cảnh báo.{" "}
-            Không nhập thông tin tài khoản hoặc thẻ thật. Thiết bị và IP được
-            HMAC trước khi lưu. Các trường thiết bị, IP và quốc gia là dữ liệu bạn cung cấp để thử nghiệm, chưa được hệ thống xác minh là thông tin truy cập thật.
+          {aiStatus !== "Ready" && (
+            <p id="analysis-mode-note" className="analysis-mode-note">
+              AI chưa sẵn sàng — giao dịch Hybrid sẽ giữ quyết định luật và
+              chuyển ALLOW thành REVIEW.
+            </p>
+          )}
+        </fieldset>
+        {error && (
+          <div className="error" role="alert">
+            {error}
+          </div>
+        )}
+        <details className="helper">
+          <summary>Lưu ý dữ liệu</summary>{" "}
+          <p id="timestamp-help">
+            Để trống để lấy thời gian hiện tại; nhập theo giờ trên máy của bạn.
+            Có thể nhập đến giây; các giao dịch cùng thời điểm không được tính
+            là chuỗi.
           </p>
-          <button className="button primary wide" disabled={busy}>
+          <p>
+            Khi lưu, giao dịch được phân tích và thêm vào danh sách. Kết quả
+            REVIEW hoặc BLOCK sẽ tạo cảnh báo. Không nhập thông tin tài khoản
+            hoặc thẻ thật. Thiết bị và IP được HMAC trước khi lưu. Các trường
+            thiết bị, IP và quốc gia là dữ liệu bạn cung cấp để thử nghiệm, chưa
+            được hệ thống xác minh là thông tin truy cập thật.
+          </p>
+        </details>
+        <div className="actions modal-actions">
+          <button
+            type="button"
+            className="button"
+            disabled={busy}
+            onClick={onClose}
+          >
+            Huỷ
+          </button>
+          <button className="button primary" disabled={busy}>
             {busy ? (
               <LoaderCircle className="spin" size={17} />
             ) : (
@@ -174,8 +234,8 @@ export function TransactionForm({
             )}{" "}
             {busy ? "Đang tạo giao dịch…" : "Tạo và phân tích giao dịch"}
           </button>
-        </form>
-      </section>
-    </div>
+        </div>
+      </form>
+    </Modal>
   );
 }

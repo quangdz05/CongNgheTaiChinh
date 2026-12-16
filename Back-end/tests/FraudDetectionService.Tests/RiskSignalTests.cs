@@ -87,10 +87,10 @@ public class RiskSignalTests
     {
         var p = Policy();
         var rules = Analyze(Tx(), [Tx(-20), Tx(-40)], p);
-        Assert.Equal("REVIEW", RiskSignalAnalyzer.Decision(RiskSignalAnalyzer.WithModel(rules, new(0, "test", "1"), "Hybrid", p)));
-        Assert.Equal("REVIEW", RiskSignalAnalyzer.Decision(RiskSignalAnalyzer.WithModel([], null, "Hybrid", p)));
-        Assert.Contains(RiskSignalAnalyzer.WithModel([], new(.9, "test", "1"), "Hybrid", p), f => f.Group == "model");
-        Assert.Empty(RiskSignalAnalyzer.WithModel([], new(.9, "test", "1"), "RulesOnly", p));
+        Assert.Equal("REVIEW", RiskSignalAnalyzer.Decision(RiskSignalAnalyzer.WithModel(rules, new(0, "test", "1", .4, "validation_f1_unique_scores"), "Hybrid")));
+        Assert.Equal("REVIEW", RiskSignalAnalyzer.Decision(RiskSignalAnalyzer.WithModel([], null, "Hybrid")));
+        Assert.Contains(RiskSignalAnalyzer.WithModel([], new(.9, "test", "1", .4, "validation_f1_unique_scores"), "Hybrid"), f => f.Group == "model");
+        Assert.Empty(RiskSignalAnalyzer.WithModel([], new(.9, "test", "1", .4, "validation_f1_unique_scores"), "RulesOnly"));
     }
     [Fact]
     public void InvalidSignalParametersAreRejected()
@@ -158,7 +158,7 @@ public class RiskSignalTests
     }
     private sealed class TestAi : IAiClient
     {
-        public Task<AiPrediction?> PredictAsync(Guid id, FeatureVector f, CancellationToken ct) => Task.FromResult<AiPrediction?>(new(0, "test", "1"));
+        public Task<AiPrediction?> PredictAsync(Guid id, FeatureVector f, CancellationToken ct) => Task.FromResult<AiPrediction?>(new(0, "test", "1", .4, "validation_f1_unique_scores"));
         public Task<string> GetStatusAsync(CancellationToken ct) => Task.FromResult("Ready");
         public Task<string?> GetMetricsAsync(CancellationToken ct) => Task.FromResult<string?>(null);
     }

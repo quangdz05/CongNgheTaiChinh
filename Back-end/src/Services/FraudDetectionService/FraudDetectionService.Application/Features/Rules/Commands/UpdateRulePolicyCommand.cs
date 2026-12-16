@@ -19,7 +19,7 @@ public sealed class UpdateRulePolicyCommandValidator : AbstractValidator<UpdateR
         RuleFor(c => c.Policy.CriticalAmount).GreaterThan(c => c.Policy.HighAmount).LessThanOrEqualTo(100_000_000_000).When(c => c.Policy.AnalysisStrategy == "LegacyScore");
         RuleFor(c => c.Policy.VelocityCount).InclusiveBetween(2, 1000).When(c => c.Policy.AnalysisStrategy == "LegacyScore");
         RuleFor(c => c.Policy.SharedDeviceUsers).InclusiveBetween(2, 1000);
-        RuleFor(c => c.Policy.ReviewThreshold).Must(double.IsFinite).GreaterThan(0).LessThanOrEqualTo(1);
+        RuleFor(c => c.Policy.ReviewThreshold).Must(double.IsFinite).GreaterThan(0).LessThanOrEqualTo(1).When(c => c.Policy.AnalysisStrategy == "LegacyScore");
         RuleFor(c => c.Policy.ReviewThreshold).LessThan(c => c.Policy.BlockThreshold).When(c => c.Policy.AnalysisStrategy == "LegacyScore");
         RuleFor(c => c.Policy.BlockThreshold).Must(double.IsFinite).LessThanOrEqualTo(1).When(c => c.Policy.AnalysisStrategy == "LegacyScore");
         RuleFor(c => c.Policy.MlWeight).Must(double.IsFinite).InclusiveBetween(0, 1).When(c => c.Policy.AnalysisStrategy == "LegacyScore");

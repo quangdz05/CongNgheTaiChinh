@@ -18,7 +18,7 @@ public sealed class AiClient(HttpClient http) : IAiClient
             if (!response.IsSuccessStatusCode)
                 return null;
             var prediction = await response.Content.ReadFromJsonAsync<AiPrediction>(DetectionService.Json, ct);
-            return prediction is { Score: >= 0 and <= 1 } && double.IsFinite(prediction.Score) && prediction.FeatureSchemaVersion == FeatureVector.SchemaVersion && !string.IsNullOrWhiteSpace(prediction.ModelVersion) ? prediction : null;
+            return prediction?.IsValid() == true ? prediction : null;
         }
         catch (Exception e) when (e is HttpRequestException or JsonException || e is TaskCanceledException && !ct.IsCancellationRequested) { return null; }
     }

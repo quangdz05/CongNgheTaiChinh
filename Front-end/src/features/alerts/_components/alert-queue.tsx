@@ -1,3 +1,4 @@
+import { ChevronRight } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { RiskFindings } from "../../transactions/_components/risk-findings";
 import {
@@ -33,7 +34,8 @@ const displayDate = (date: string) =>
   })} (giờ Việt Nam)`;
 
 function alertTitle(userId: string, merchant: string) {
-  const demo = /^DEMO-[a-f0-9]{6}-(NORMAL|HIGH|CRITICAL|VELOCITY|RING-\d+)$/.exec(userId);
+  const demo =
+    /^DEMO-[a-f0-9]{6}-(NORMAL|HIGH|CRITICAL|VELOCITY|RING-\d+)$/.exec(userId);
   if (!demo) return `${merchant} · Khách hàng ${userId}`;
   const names: Record<string, string> = {
     NORMAL: "Giao dịch thông thường",
@@ -142,17 +144,22 @@ const eventLabels: Record<string, string> = {
   NoteAdded: "Ghi chú",
 };
 
+export type QueueRefreshControl = { reload: () => void; loading: boolean };
+
 export function AlertQueue({
+  onRefreshControlChange,
   initialSearch = "",
   revision,
   stats,
   onChanged,
 }: {
+  onRefreshControlChange: (control: QueueRefreshControl | null) => void;
   initialSearch?: string;
   revision: number;
   stats: AlertStats | null;
   onChanged: () => Promise<void>;
 }) {
+  const [loading, setLoading] = useState(true);
   const [status, setStatus] = useState("");
   const [priority, setPriority] = useState("");
   const [owner, setOwner] = useState("");
@@ -174,12 +181,17 @@ export function AlertQueue({
   }, [initialSearch]);
   const reload = useCallback(() => setRefresh((n) => n + 1), []);
   useEffect(() => {
+    onRefreshControlChange({ reload, loading });
+  }, [onRefreshControlChange, reload, loading]);
+  useEffect(() => () => onRefreshControlChange(null), [onRefreshControlChange]);
+  useEffect(() => {
     let active = true;
     const load = async () => {
       requestRef.current?.abort();
       const controller = new AbortController();
       requestRef.current = controller;
       const current = ++generation.current;
+      setLoading(true);
       const params = new URLSearchParams({ page: String(page), size: "20" });
       if (status) params.set("status", status);
       if (priority) params.set("priority", priority);
@@ -201,8 +213,16 @@ export function AlertQueue({
           setStale(true);
           setError((e as Error).message);
         }
+      } finally {
+        if (
+          active &&
+          current === generation.current &&
+          !controller.signal.aborted
+        )
+          setLoading(false);
       }
     };
+    setLoading(true);
     setData(null);
     setStale(true);
     const debounce = setTimeout(() => void load(), 200);
@@ -242,17 +262,14 @@ export function AlertQueue({
         <div>
           <h2>Công việc điều tra</h2>
           <p>
-            {stats?.openAlerts ?? "—"} đang mở · {stats?.overdue ?? "—"} quá hạn xử lí
-            · {stats?.states.Escalated ?? "—"} chuyển cấp
+            {stats?.openAlerts ?? "—"} đang mở · {stats?.overdue ?? "—"} quá hạn
+            xử lí · {stats?.states.Escalated ?? "—"} chuyển cấp
           </p>
           <p>
             Đã đóng chưa đủ bằng chứng: {stats?.closedUnknown ?? "—"} · Mâu
             thuẫn: {stats?.closedDisputed ?? "—"}
           </p>
         </div>
-        <button className="button" onClick={reload}>
-          Tải lại
-        </button>
       </div>
       <p className="alert-sync" role="status">
         Cập nhật định kỳ 10 giây ·{" "}
@@ -355,8 +372,7 @@ export function AlertQueue({
                     {alertTitle(a.userId, a.merchant)}
                   </button>
                   <small>
-                    {a.merchant} ·{" "}
-                    {money(a.amount)} · {a.decision}
+                    {a.merchant} · {money(a.amount)} · {a.decision}
                   </small>
                   <small>
                     Mã cảnh báo: {a.id.slice(0, 8)} · Mã giao dịch:{" "}
@@ -395,22 +411,30 @@ export function AlertQueue({
       {!data && !error && <div className="empty">Đang tải cảnh báo…</div>}
       <div className="pagination">
         <span>
-          {data?.total ?? "—"} cảnh báo · Trang {page}
+          {!data
+            ? "Hiển thị — / — cảnh báo · Trang —/—"
+            : `Hiển thị ${data.total ? (page - 1) * 20 + 1 : 0}–${Math.min(page * 20, data.total)} / ${data.total} cảnh báo · Trang ${data.total ? page : 0}/${Math.ceil(data.total / 20)}`}
         </span>
         <div>
           <button
             className="button"
-            disabled={page <= 1}
+            disabled={loading || !data || page <= 1}
             onClick={() => setPage((p) => p - 1)}
           >
+            <ChevronRight
+              className="chevron-left"
+              size={16}
+              aria-hidden="true"
+            />
             Trước
           </button>
           <button
             className="button"
-            disabled={!data || page * 20 >= data.total}
+            disabled={loading || !data || page * 20 >= data.total}
             onClick={() => setPage((p) => p + 1)}
           >
             Sau
+            <ChevronRight size={16} aria-hidden="true" />
           </button>
         </div>
       </div>

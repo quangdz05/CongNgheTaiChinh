@@ -7,6 +7,7 @@ from pydantic import BaseModel,ConfigDict,Field,field_validator
 from features import NAMES,SCHEMA
 import workspace
 import hybrid_models
+from thresholds import model_threshold
 
 ROOT=Path(__file__).resolve().parent
 bundle=None
@@ -54,14 +55,24 @@ class PredictRequest(BaseModel):
 def health():
     model=hybrid_models.current(bundle)
     if model is None:raise HTTPException(503,'No trained model. Run train.py offline, then restart the service.')
+    prediction_threshold(model)
     return {'status':'ready','modelVersion':model['metadata']['modelVersion'],'featureSchemaVersion':SCHEMA}
 @app.post('/v1/predict',dependencies=[Depends(verify)])
 def predict(req:PredictRequest):
     if req.featureSchemaVersion!=SCHEMA:raise HTTPException(422,'Unsupported feature schema')
     model=hybrid_models.current(bundle)
     if model is None:raise HTTPException(503,'Model not loaded')
+    threshold,method=prediction_threshold(model)
     f=req.features.model_dump();score=float(model['model'].predict_proba(np.array([[f[k] for k in NAMES]]))[0,1])
-    return dict(transactionId=req.transactionId,score=score,modelVersion=model['metadata']['modelVersion'],featureSchemaVersion=SCHEMA)
+    if not np.isfinite(score) or not 0<=score<=1:raise HTTPException(503,'Invalid model score')
+    return dict(transactionId=req.transactionId,score=score,decisionThreshold=threshold,thresholdMethod=method,modelVersion=model['metadata']['modelVersion'],featureSchemaVersion=SCHEMA)
+
+def prediction_threshold(model):
+    try:
+        hybrid_models.validate(model)
+        return model_threshold(model['metadata'])
+    except (HTTPException, ValueError, TypeError, AttributeError, KeyError) as exc:
+        raise HTTPException(503,'Model has no compatible validation threshold; select another model or retrain offline.') from exc
 @app.get('/v1/metrics',dependencies=[Depends(verify)])
 def metrics():
     model=hybrid_models.current(bundle)
