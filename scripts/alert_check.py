@@ -52,8 +52,8 @@ def main():
                     response.raise_for_status()
                     return response.json()
 
-                def create(amount=150000000, mode='RulesOnly'):
-                    payload = dict(id=str(uuid.uuid4()), userId='ALERT-' + uuid.uuid4().hex[:8], amount=amount, currency='VND', merchant='Alert regression', category='grocery', country='VN', deviceId=str(uuid.uuid4()), ipAddress='192.0.2.40', mode=mode, timestamp='2026-01-02T12:00:00Z')
+                def create(amount=6000, mode='RulesOnly'):
+                    payload = dict(id=str(uuid.uuid4()), userId='ALERT-' + uuid.uuid4().hex[:8], amount=amount, currency='USD', merchant='Alert regression', category='grocery', country='US', deviceId=str(uuid.uuid4()), ipAddress='192.0.2.40', cardId='card-'+uuid.uuid4().hex[:12], channel='CARD_PRESENT', threeDsVerified=False, merchantCountry='US', mode=mode, timestamp='2026-01-02T12:00:00Z')
                     response = client.post('/api/transactions', json=payload, headers=admin)
                     response.raise_for_status()
                     assert client.post('/api/transactions', json=payload, headers=admin).json()['id'] == payload['id']
@@ -70,7 +70,7 @@ def main():
                     response.raise_for_status()
                     return response.json()['alert']
 
-                assert create(100000) is None
+                assert create(40) is None
                 a = create()
                 assert a['status'] == 'New' and a['priority'] == 'P2'
                 with concurrent.futures.ThreadPoolExecutor(2) as pool:
@@ -112,13 +112,13 @@ def main():
                 a = apply(a, 'close', resolution='Legitimate', closureReasonCode='LegitimateConfirmed', notes='Evidence reviewed', evidence=[dict(sourceType='InternalRecord', reference='DOC-123', description='Referenced internal investigation', capturedAt=datetime.now(timezone.utc).isoformat())])
                 assert json.loads(a['evidenceJson'])[0]['creatorUserId'] == 1
                 assert get('/transactions/' + a['transactionId'])['decision'] == 'REVIEW'
-                critical = create(300000000)
+                critical = create(12000)
                 assert critical['priority'] == 'P1'
                 critical = apply(critical, 'escalate', reason='Manual supervisor attention')
                 assert critical['status'] == 'Escalated' and critical['ownerUserId'] is None
                 critical = apply(critical, 'assign', ownerUserId=1, reason='Admin takes escalation')
                 assert critical['handlingEpisode'] == 2 and critical['status'] == 'Assigned'
-                fallback = create(100000, 'Hybrid')
+                fallback = create(40, 'Hybrid')
                 assert fallback['priority'] == 'P3'
                 print('Alert HTTP checks passed: auth, atomic claim race, retry, owner/state/version, Waiting, Unknown, evidence, reopen, escalation, filters, legacy and stats.')
                 if os.getenv('ALERT_UI_CHECK') == '1':

@@ -9,7 +9,7 @@ import subprocess
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -19,12 +19,16 @@ import hybrid_models
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from train import load_csv, synthetic
+from explain import score_and_explain
+from simulation import DAYS
+from thresholds import model_threshold
+from train import REAL_CARD_MESSAGE, load_csv, real_card_number, synthetic
 from train_ulb import ULB_NAMES
 
 ROOT = Path(__file__).resolve().parent
 DATASETS = ROOT/'artifacts'/'datasets'
 ULB = ROOT/'artifacts'/'ulb'
+CARD_COMPARISON = ROOT/'artifacts'/'card-comparison.json'
 router = APIRouter(prefix='/v1/workspace')
 lock = threading.RLock()
 training_slot = threading.BoundedSemaphore(1)
@@ -32,6 +36,8 @@ executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='dataset-trainin
 logger = logging.getLogger(__name__)
 ulb_cache = None
 ulb_stamp = None
+model_cache = {}
+TRAIN_TIMEOUT = 180
 
 
 def now():
@@ -102,25 +108,36 @@ class GenerateRows(BaseModel):
 class ManualRow(BaseModel):
     model_config = ConfigDict(extra='forbid', allow_inf_nan=False)
     userId: str = Field(min_length=1, max_length=80)
-    amount: float = Field(gt=0, le=1e11)
-    currency: str = 'VND'
+    amount: float = Field(gt=0, le=1e7)
+    currency: str = 'USD'
     merchant: str = Field(min_length=1, max_length=120)
     category: str
     country: str
     deviceId: str = Field(min_length=1, max_length=120)
     ipAddress: str = Field(min_length=1, max_length=60)
+    cardId: str = Field(min_length=4, max_length=64)
+    channel: str
+    threeDsVerified: bool = False
+    merchantCountry: str = 'US'
     timestamp: str
     label: int | None = Field(default=None, ge=0, le=1)
 
 
 def validate_row(row):
-    # Reuse native CSV validation, including IP, VND and timezone rules.
+    # Reuse native CSV validation, including IP, USD, card channel and timezone rules.
     import ipaddress
-    from features import parse_time
-    if row['currency'] != 'VND' or row['category'] not in {'grocery','electronics','travel','jewelry','crypto','gambling','other'}:
-        raise HTTPException(422, 'Chỉ hỗ trợ VND và nhóm giao dịch hợp lệ.')
-    if not re.fullmatch('[A-Z]{2}', row['country']):
-        raise HTTPException(422, 'Quốc gia cần hai chữ hoa, ví dụ VN.')
+    from features import parse_time, CATEGORIES, CHANNELS, CARD_PRESENT, CURRENCY
+    if row['currency'] != CURRENCY or row['category'] not in CATEGORIES:
+        raise HTTPException(422, 'Chỉ hỗ trợ USD và nhóm merchant hợp lệ.')
+    if not re.fullmatch('[A-Z]{2}', row['country']) or not re.fullmatch('[A-Z]{2}', row['merchantCountry']):
+        raise HTTPException(422, 'Quốc gia cần hai chữ hoa, ví dụ US.')
+    if row['channel'] not in CHANNELS or (row['channel'] == CARD_PRESENT and row['threeDsVerified']):
+        raise HTTPException(422, 'Kênh phải là CARD_PRESENT hoặc CARD_NOT_PRESENT; 3-D Secure chỉ áp dụng cho giao dịch không có thẻ.')
+    row['cardId'] = row['cardId'].strip()
+    if len(row['cardId']) < 4:
+        raise HTTPException(422, 'Mã thẻ thử nghiệm cần 4–64 ký tự; không nhập số thẻ thật.')
+    if real_card_number(row['cardId']):
+        raise HTTPException(422, REAL_CARD_MESSAGE)
     try:
         row['ipAddress'] = str(ipaddress.ip_address(row['ipAddress']))
         row['timestamp'] = parse_time(row['timestamp']).isoformat()
@@ -136,6 +153,7 @@ def validate_row(row):
 class HybridSelection(BaseModel):
     model_config = ConfigDict(extra='forbid')
     datasetId: str | None = None
+    reason: str | None = Field(default=None, max_length=500)
 
 
 @router.get('/hybrid-model')
@@ -147,9 +165,13 @@ def hybrid_model(x_actor: str = Header(default=''), x_actor_role: str = Header(d
         if exc.status_code != 503:
             raise
         active = dict(datasetId=None, name='Mô hình đã chọn không thể nạp; cần chọn lại', modelVersion=None)
+    def option(d):
+        checks = hybrid_models.promotion_checks(d['metrics'])
+        return dict(datasetId=d['id'], name=d['name'], modelVersion=d['metrics']['modelVersion'],
+                    checks=checks, eligible=all(c['passed'] for c in checks))
     return dict(active=active, canManage=x_actor_role == 'Admin',
-                options=[dict(datasetId=d['id'], name=d['name'], modelVersion=d['metrics']['modelVersion'])
-                         for d in list_datasets(x_actor) if d['status'] == 'ready' and d['metrics']])
+                requirements=dict(minTestFraud=hybrid_models.MIN_TEST_FRAUD, maxReviewRate=hybrid_models.MAX_REVIEW_RATE),
+                options=[option(d) for d in list_datasets(x_actor) if d['status'] == 'ready' and d['metrics']])
 
 
 @router.post('/hybrid-model')
@@ -157,9 +179,13 @@ def select_hybrid_model(req: HybridSelection, x_actor: str = Header(default=''),
     actor(x_actor)
     if x_actor_role != 'Admin':
         raise HTTPException(403, 'Chỉ Admin được đổi mô hình Hybrid toàn hệ thống.')
+    reason = (req.reason or '').strip()
+    if not 10 <= len(reason) <= 500:
+        raise HTTPException(422, 'Cần ghi lý do đổi mô hình Hybrid (10–500 ký tự) để lưu nhật ký.')
     with lock:
         if req.datasetId is None:
-            active = dict(datasetId=None, name='Mô hình VND mặc định', modelVersion=None, selectedAt=now())
+            active = dict(datasetId=None, name='Mô hình thẻ mặc định', modelVersion=None, selectedAt=now(),
+                          selectedBy=x_actor, reason=reason)
             hybrid_models.apply(None, active)
         else:
             data = read_owned(req.datasetId, x_actor)
@@ -173,12 +199,19 @@ def select_hybrid_model(req: HybridSelection, x_actor: str = Header(default=''),
                 raise HTTPException(409, 'Không thể nạp mô hình của bộ dữ liệu. Hãy huấn luyện lại.') from exc
             if bundle['metadata']['modelVersion'] != data['metrics']['modelVersion']:
                 raise HTTPException(409, 'Phiên bản mô hình không khớp với bộ dữ liệu.')
+            # Đọc số liệu từ chính artifact sẽ được áp dụng, không từ bản mô tả bộ dữ liệu.
+            checks = hybrid_models.promotion_checks(bundle['metadata'])
+            failed = [c for c in checks if not c['passed']]
+            if failed:
+                raise HTTPException(409, 'Mô hình chưa đủ điều kiện áp dụng cho Hybrid: '
+                                    + '; '.join(f"{c['label']} ({c['detail']})" for c in failed))
             fingerprint = hashlib.sha256((folder(req.datasetId)/'model'/'model.joblib').read_bytes()).hexdigest()[:12]
             bundle['metadata'] = {**bundle['metadata'], 'sourceModelVersion': bundle['metadata']['modelVersion'],
                                   'modelVersion': f"{bundle['metadata']['modelVersion']}-ds-{req.datasetId}-{fingerprint}"}
             # Persist a copy, independent from future dataset edits, retraining or deletion.
             active = dict(datasetId=req.datasetId, name=data['name'],
-                          modelVersion=bundle['metadata']['modelVersion'], selectedAt=now())
+                          modelVersion=bundle['metadata']['modelVersion'], selectedAt=now(),
+                          selectedBy=x_actor, reason=reason, checks=checks)
             hybrid_models.apply(bundle, active)
         return hybrid_model(x_actor, x_actor_role)
 
@@ -243,21 +276,56 @@ def generate(dataset_id: str, req: GenerateRows, x_actor: str = Header(default='
             raise HTTPException(409, 'Tổng số giao dịch không được vượt 10.000.')
         if data.get('generation') is not None:
             raise HTTPException(409, 'Mỗi bộ chỉ sinh dữ liệu một lần để tránh lặp mẫu; hãy tạo bộ mới với seed khác.')
-        data['rows'].extend(dict(**r, origin='synthetic') for r in synthetic(req.samples, req.seed))
+        # The simulated period ends now, so rows entered later with real dates follow it in time.
+        start = datetime.now(timezone.utc).replace(second=0, microsecond=0)-timedelta(days=DAYS)
+        data['rows'].extend(dict(**r, origin='synthetic') for r in synthetic(req.samples, req.seed, start=start))
         data.update(status='draft', metrics=None, error=None, revision=data['revision']+1,
                     generation=dict(seed=req.seed, samples=req.samples))
         save(folder(dataset_id)/'dataset.json', data)
         return describe(data)
 
 
+KNOWN_ERRORS = {
+    'At least 500 chronological samples': 'Cần ít nhất 500 giao dịch có nhãn để huấn luyện.',
+    'Each chronological partition must contain both classes':
+        'Mỗi tập train/validation/test theo thời gian phải có cả giao dịch hợp lệ và gian lận. Hãy bổ sung nhãn gian lận rải đều theo thời gian.',
+    'Validation requires both classes': 'Tập validation theo thời gian cần có cả hai lớp.',
+    'CSV columns required': 'Dữ liệu thiếu cột bắt buộc.',
+    'USD, positive finite amount': 'Chỉ hỗ trợ USD, số tiền dương hữu hạn và nhãn 0/1.',
+    'Required field is empty': 'Có trường bắt buộc đang để trống.',
+    'Category or country does not match': 'Nhóm merchant hoặc mã quốc gia không hợp lệ.',
+    'Channel must be': 'Kênh phải là CARD_PRESENT hoặc CARD_NOT_PRESENT; 3-D Secure chỉ áp dụng cho giao dịch không có thẻ.',
+    'cardId must be': 'Mã thẻ thử nghiệm cần 4–64 ký tự; không nhập số thẻ thật.',
+    'MemoryError': 'Không đủ bộ nhớ để huấn luyện bộ dữ liệu này.',
+}
+
+
+def failure_message(stderr):
+    """Vietnamese message from the last meaningful stderr line of train.py (usually 'SomeError: detail')."""
+    lines = [line.strip() for line in (stderr or '').splitlines() if line.strip()]
+    meaningful = [line for line in lines if not line.startswith(('File ', 'Traceback', '^', '~')) and 'Warning' not in line]
+    last = meaningful[-1] if meaningful else ''
+    detail = last.split(': ', 1)[1] if re.match(r'^[A-Za-z_.]+(Error|Exception): ', last) else last
+    for known, message in KNOWN_ERRORS.items():
+        if known in last:
+            return message
+    if REAL_CARD_MESSAGE in last:
+        return REAL_CARD_MESSAGE
+    return f'Huấn luyện thất bại: {detail[:300]}' if detail else 'Huấn luyện thất bại mà không có thông báo lỗi. Hãy thử lại.'
+
+
 def train_job(dataset_id, snapshot, provenance):
     try:
-        env = {**os.environ, 'OMP_NUM_THREADS': '2'}
-        result = subprocess.run([sys.executable, str(ROOT/'train.py'), '--csv', str(snapshot),
-            '--output-dir', str(folder(dataset_id)/'model')], cwd=ROOT, env=env,
-            capture_output=True, text=True, timeout=180)
+        env = {**os.environ, 'OMP_NUM_THREADS': '2', 'PYTHONIOENCODING': 'utf-8'}
+        try:
+            result = subprocess.run([sys.executable, str(ROOT/'train.py'), '--csv', str(snapshot),
+                '--output-dir', str(folder(dataset_id)/'model')], cwd=ROOT, env=env,
+                capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=TRAIN_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            raise ValueError(f'Huấn luyện vượt quá {TRAIN_TIMEOUT} giây và đã bị dừng. Hãy giảm số giao dịch hoặc thử lại sau.')
         if result.returncode:
-            raise ValueError('Cần ít nhất 500 mẫu có nhãn và cả hai lớp trong từng tập theo thời gian. Kiểm tra lại dữ liệu.')
+            logger.warning('train.py failed for %s: %s', dataset_id, (result.stderr or '')[-2000:])
+            raise ValueError(failure_message(result.stderr))
         report = json.loads((folder(dataset_id)/'model'/'metrics.json').read_text(encoding='utf-8'))
         report.update(datasetSource=provenance, datasetId=dataset_id)
         model_path = folder(dataset_id)/'model'/'model.joblib'
@@ -285,7 +353,7 @@ def train_job(dataset_id, snapshot, provenance):
 def start_train(dataset_id: str, x_actor: str = Header(default='')):
     with lock:
         data = read_owned(dataset_id, x_actor); editable(data)
-        rows = [{k: v for k, v in r.items() if k != 'origin'} for r in data['rows'] if r['label'] is not None]
+        rows = training_rows(data)
         if len(rows) < 500 or len({r['label'] for r in rows}) != 2:
             raise HTTPException(422, 'Cần ít nhất 500 giao dịch có nhãn, gồm cả hợp lệ và gian lận. Mẫu chưa có nhãn không dùng train.')
         if not training_slot.acquire(blocking=False):
@@ -295,7 +363,10 @@ def start_train(dataset_id: str, x_actor: str = Header(default='')):
             with path.open('w', encoding='utf-8', newline='') as f:
                 writer = csv.DictWriter(f, fieldnames=list(rows[0])); writer.writeheader(); writer.writerows(rows)
             # Validate before enqueueing and changing job state.
-            load_csv(path)
+            try:
+                load_csv(path)
+            except ValueError as exc:
+                raise HTTPException(422, failure_message(f'ValueError: {exc}')) from exc
             data.update(status='training', error=None, metrics=None)
             save(folder(dataset_id)/'dataset.json', data)
             source = 'user dataset containing synthetic simulations' if describe(data)['containsSynthetic'] else 'user entered labels not independently verified'
@@ -306,6 +377,20 @@ def start_train(dataset_id: str, x_actor: str = Header(default='')):
         return describe(data)
 
 
+def load_model(path):
+    """Personal model cached by (path, mtime); retraining replaces the file and invalidates the entry."""
+    key = (str(path), path.stat().st_mtime_ns)
+    with lock:
+        if model_cache.get('key') != key:
+            model_cache.update(key=key, bundle=joblib.load(path))
+        return model_cache['bundle']
+
+
+def training_rows(data):
+    """Exactly the history train.py saw: labelled rows only (unlabelled rows never enter training)."""
+    return [{k: v for k, v in r.items() if k != 'origin'} for r in data['rows'] if r['label'] is not None]
+
+
 @router.post('/datasets/{dataset_id}/predict')
 def predict_personal(dataset_id: str, req: ManualRow, x_actor: str = Header(default='')):
     from features import vector, NAMES
@@ -314,12 +399,15 @@ def predict_personal(dataset_id: str, req: ManualRow, x_actor: str = Header(defa
         data = read_owned(dataset_id, x_actor)
         if data['status'] != 'ready' or not data['metrics']:
             raise HTTPException(409, 'Huấn luyện phiên bản dữ liệu hiện tại trước khi chấm thử.')
-        f = vector(row, data['rows'])
-        bundle = joblib.load(folder(dataset_id)/'model'/'model.joblib')
-        score = float(bundle['model'].predict_proba(np.array([[f[k] for k in NAMES]]))[0, 1])
-        threshold = data['metrics']['validationMetrics']['threshold']
-        return dict(score=score, threshold=threshold, prediction=int(score >= threshold),
-                    modelVersion=data['metrics']['modelVersion'], features=f)
+        f = vector(row, training_rows(data))
+        bundle = load_model(folder(dataset_id)/'model'/'model.joblib')
+        try:
+            threshold, method = model_threshold(bundle['metadata'])
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise HTTPException(409, 'Mô hình thiếu ngưỡng validation hợp lệ. Hãy huấn luyện lại.') from exc
+        score, explanations = score_and_explain(bundle, f)
+        return dict(score=score, threshold=threshold, thresholdMethod=method, prediction=int(score >= threshold),
+                    modelVersion=data['metrics']['modelVersion'], features=f, explanations=explanations)
 
 
 @router.get('/datasets/{dataset_id}/csv')
@@ -356,6 +444,20 @@ def real_model():
         return ulb_cache
 
 
+def read_json(path):
+    try:
+        return json.loads(path.read_text(encoding='utf-8')) if path.exists() else None
+    except (OSError, ValueError):
+        logger.exception('Cannot read %s', path)
+        return None
+
+
+@router.get('/comparison')
+def comparison():
+    """Offline algorithm comparisons: card model (compare_card.py) and ULB benchmark (compare_ulb.py)."""
+    return dict(card=read_json(CARD_COMPARISON), ulb=read_json(ULB/'comparison.json'))
+
+
 @router.get('/ulb')
 def ulb_report():
     return real_model()['metadata']
@@ -379,8 +481,11 @@ def ulb_predict(req: UlbPredict):
         raise HTTPException(422, 'Cần đúng 30 giá trị số hữu hạn: Time, V1..V28, Amount; Time và Amount không âm.')
     bundle = real_model()
     score = float(bundle['model'].predict_proba(np.array([[f[k] for k in ULB_NAMES]]))[0, 1])
-    threshold = bundle['metadata']['validationMetrics']['threshold']
-    return dict(score=score, threshold=threshold, prediction=int(score >= threshold),
+    try:
+        threshold, method = model_threshold(bundle['metadata'])
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise HTTPException(503, 'Mô hình ULB thiếu ngưỡng validation hợp lệ; chạy lại train_ulb.py.') from exc
+    return dict(score=score, threshold=threshold, thresholdMethod=method, prediction=int(score >= threshold),
                 modelVersion=bundle['metadata']['modelVersion'], featureSchemaVersion='ulb-pca-v1')
 
 

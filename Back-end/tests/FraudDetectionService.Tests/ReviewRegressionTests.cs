@@ -28,7 +28,7 @@ public sealed class ReviewRegressionTests
     {
         var id = Guid.NewGuid();
         return new Transaction { Id = id, UserId = user, DeviceHash = device, IpHash = ip, Amount = 1,
-            Timestamp = DateTimeOffset.Parse("2026-01-02T12:00:00Z"), Country = "VN",
+            Timestamp = DateTimeOffset.Parse("2026-01-02T12:00:00Z"), Country = "US",
             Evaluation = new Evaluation { TransactionId = id, Decision = decision } };
     }
 
@@ -69,9 +69,9 @@ public sealed class ReviewRegressionTests
         await using var db = await OpenDb();
         var tx = Tx();
         tx.Evaluation.RuleScore = .7;
-        tx.Evaluation.FeaturesJson = JsonSerializer.Serialize(new FeatureVector(150_000_000, 0, 0, 0, 1, 1, 0, 0, 12, .1), DetectionService.Json);
+        tx.Evaluation.FeaturesJson = JsonSerializer.Serialize(new FeatureVector(6_000, 0, 0, 0, 1, 1, 0, 0, 12, .1), DetectionService.Json);
         db.Transactions.Add(tx);
-        (await db.Policies.SingleAsync()).HighAmount = 200_000_000;
+        (await db.Policies.SingleAsync()).HighAmount = 8_000;
         await db.SaveChangesAsync();
         var handler = new CompareEvaluationQueryHandler(new FraudRepository(db), new FakeAi());
         var result = JsonSerializer.SerializeToElement(await handler.Handle(new(tx.Id), default), DetectionService.Json);
@@ -87,10 +87,10 @@ public sealed class ReviewRegressionTests
     public async Task HistoryIncludesOnlyRelevantUnexpiredRowsWithoutChangingFeatures()
     {
         await using var db = await OpenDb();
-        var target = Tx("u", "d", "i"); target.Timestamp = target.Timestamp.AddMinutes(10);
+        var target = Tx("u", "d", "i"); target.Timestamp = target.Timestamp.AddMinutes(10); target.CardHash = "card-u";
         var history = new[] { Tx("u", "different", "different"), Tx("other", "d", "different"), Tx("third", "different", "i"), Tx("irrelevant", "x", "y") };
         db.Transactions.AddRange(history); await db.SaveChangesAsync();
-        var selected = await new FraudRepository(db).HistoryAsync(target.Timestamp, target.UserId, target.DeviceHash, target.IpHash, default);
+        var selected = await new FraudRepository(db).HistoryAsync(target.Timestamp, target.UserId, target.DeviceHash, target.IpHash, target.CardHash, default);
         Assert.Equal(3, selected.Count);
         Assert.Equal(FeatureBuilder.Build(target, history), FeatureBuilder.Build(target, selected));
     }
@@ -139,7 +139,7 @@ public sealed class ReviewRegressionTests
     }
     private sealed class FakeAi : IAiClient
     {
-        public Task<AiPrediction?> PredictAsync(Guid id, FeatureVector f, CancellationToken ct) => Task.FromResult<AiPrediction?>(new(.1, "regression", "1", .6, "validation_f1_unique_scores"));
+        public Task<AiPrediction?> PredictAsync(Guid id, FeatureVector f, CancellationToken ct) => Task.FromResult<AiPrediction?>(new(.1, "regression", "2", .6, "validation_f1_unique_scores"));
         public Task<string> GetStatusAsync(CancellationToken ct) => Task.FromResult("Ready");
         public Task<string?> GetMetricsAsync(CancellationToken ct) => Task.FromResult<string?>(null);
     }

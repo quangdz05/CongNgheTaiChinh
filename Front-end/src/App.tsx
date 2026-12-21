@@ -4,7 +4,6 @@ import {
   BrainCircuit,
   CheckCircle2,
   ChevronRight,
-  Clock3,
   Download,
   LayoutDashboard,
   LoaderCircle,
@@ -14,6 +13,7 @@ import {
   Plus,
   ScanLine,
   ScrollText,
+  ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
   X,
@@ -30,24 +30,41 @@ import {
   type AlertUser,
 } from "./features/alerts/_services/services";
 import { Login } from "./features/auth/_components/login-form";
+import { AuditLog } from "./features/dashboard/_components/audit-log";
+import { DeviceNetwork } from "./features/dashboard/_components/device-network";
+import {
+  Overview,
+  type ApiHealth,
+} from "./features/dashboard/_components/overview";
+import {
+  exportTransactionsCsv,
+  type AuditEntry,
+  type DashboardStats,
+} from "./features/dashboard/_services/services";
 import { Rules } from "./features/rules/_components/rules-form";
 import { Detail } from "./features/transactions/_components/transaction-detail";
 import { TransactionTable } from "./features/transactions/_components/transaction-table";
 import { DemoDialog } from "./features/transactions/_components/demo-dialog";
-import { TransactionForm } from "./features/transactions/_components/transaction-form";
+import { WatchlistPage } from "./features/watchlist/_components/watchlist-page";
+import {
+  TransactionForm,
+  hasTransactionDraft,
+} from "./features/transactions/_components/transaction-form";
 import {
   api,
   post,
   resetApiSession,
+  sessionExpiredMessage,
   type Evaluation,
+  type ModelMetrics,
   type Policy,
-  type Stats,
   type TransactionSummary,
 } from "./shared/services/api";
 const pages = [
   ["overview", "Tổng quan", LayoutDashboard],
   ["transactions", "Giao dịch", ArrowLeftRight],
   ["alerts", "Hàng đợi cảnh báo", ScanLine],
+  ["watchlist", "Danh sách chặn", ShieldAlert],
   ["network", "Liên kết thiết bị", Network],
   ["rules", "Luật nghiệp vụ", SlidersHorizontal],
   ["ai", "Mô hình AI", BrainCircuit],
@@ -107,20 +124,31 @@ const descriptions: Record<Page, string> = {
   rules: "Xem và cấu hình chính sách áp dụng cho các giao dịch mới.",
   ai: "Xem mô hình, chỉ số đánh giá và dữ liệu dùng cho phân tích AI.",
   network: "Khám phá các nhóm người dùng có giao dịch dùng chung thiết bị.",
+  watchlist:
+    "Thẻ, thiết bị bị chặn và cặp thẻ-thiết bị tin cậy sinh từ kết luận cảnh báo.",
   audit: "Tra cứu các sự kiện thay đổi và hoạt động kiểm tra đã ghi nhận.",
 };
 type User = { username: string; role: string };
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [ready, setReady] = useState(false);
+  const [loginNotice, setLoginNotice] = useState("");
   const logout = useCallback(() => {
     sessionStorage.removeItem("fs-token");
     resetApiSession();
+    setLoginNotice("");
     setUser(null);
   }, []);
   useEffect(() => {
     let active = true;
-    window.addEventListener("fs-logout", logout);
+    // 401 từ api(): phiên hết hạn → về màn đăng nhập kèm thông báo; bản nháp giao dịch được giữ.
+    const expired = () => {
+      sessionStorage.removeItem("fs-token");
+      resetApiSession();
+      setLoginNotice(sessionExpiredMessage);
+      setUser(null);
+    };
+    window.addEventListener("fs-logout", expired);
     if (sessionStorage.getItem("fs-token"))
       api<User>("/auth/me")
         .then((u) => {
@@ -133,9 +161,9 @@ export default function App() {
     else setReady(true);
     return () => {
       active = false;
-      window.removeEventListener("fs-logout", logout);
+      window.removeEventListener("fs-logout", expired);
     };
-  }, [logout]);
+  }, []);
   if (!ready)
     return (
       <div className="splash">
@@ -145,8 +173,10 @@ export default function App() {
   if (!user)
     return (
       <Login
+        notice={loginNotice}
         onLogin={(u) => {
           resetApiSession();
+          setLoginNotice("");
           setUser(u);
         }}
       />
@@ -156,7 +186,7 @@ export default function App() {
 function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
   const initialRoute = useRef(readRoute(user.role)).current;
   const [page, setPage] = useState<Page>(initialRoute.page),
-    [stats, setStats] = useState<Stats | null>(null),
+    [stats, setStats] = useState<DashboardStats | null>(null),
     [rows, setRows] = useState<TransactionSummary[]>([]),
     [total, setTotal] = useState(0),
     [pageNo, setPageNo] = useState(initialRoute.pageNo),
@@ -164,10 +194,10 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     [filter, setFilter] = useState(initialRoute.decision),
     [policy, setPolicy] = useState<Policy | null>(null),
     [aiStatus, setAiStatus] = useState("Đang kiểm tra"),
-    [metrics, setMetrics] = useState<any>(null),
-    [audit, setAudit] = useState<any[]>([]),
+    [metrics, setMetrics] = useState<ModelMetrics | null>(null),
+    [audit, setAudit] = useState<AuditEntry[]>([]),
     [selected, setSelected] = useState<Evaluation | null>(null),
-    [formOpen, setFormOpen] = useState(false),
+    [formOpen, setFormOpen] = useState(hasTransactionDraft),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [toast, setToast] = useState("");
@@ -176,9 +206,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
   const navigation = useRef<HTMLElement>(null);
   const topbar = useRef<HTMLElement>(null);
   const appShell = useRef<HTMLDivElement>(null);
-  const [apiHealth, setApiHealth] = useState<
-    "checking" | "connected" | "disconnected"
-  >("checking");
+  const [apiHealth, setApiHealth] = useState<ApiHealth>("checking");
   useEffect(() => {
     const media = window.matchMedia("(max-width: 768px)");
     const resize = () => {
@@ -381,13 +409,6 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
   const [queueRefresh, setQueueRefresh] = useState<QueueRefreshControl | null>(
     null,
   );
-  const [auditSearch, setAuditSearch] = useState("");
-  const auditQuery = auditSearch.trim().toLocaleLowerCase("vi-VN");
-  const filteredAudit = audit.filter(
-    (a) =>
-      a.action.toLocaleLowerCase("vi-VN").includes(auditQuery) ||
-      a.actor.toLocaleLowerCase("vi-VN").includes(auditQuery),
-  );
   useEffect(() => {
     if (page !== "overview") return;
     const controller = new AbortController();
@@ -415,12 +436,15 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
   const load = useCallback(async () => {
     setRevision((n) => n + 1);
   }, []);
+  const rowsPage = useRef<Page | null>(null);
   useEffect(() => {
     if (!["overview", "transactions", "ai"].includes(page)) return;
     const controller = new AbortController();
     setTransactionsLoading(true);
     setTransactionsError(false);
-    setRows([]);
+    // Giữ bảng cũ khi gõ tìm kiếm/đổi trang; chỉ xoá khi chuyển sang trang khác.
+    if (rowsPage.current !== page) setRows([]);
+    rowsPage.current = page;
     const id = setTimeout(() => {
       setError("");
       api<{ items: TransactionSummary[]; total: number }>(
@@ -445,6 +469,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
             }
             setRows(t.items);
             setTotal(t.total);
+            setTransactionsError(false);
           }
         })
         .catch((e) => {
@@ -457,7 +482,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
           if (!controller.signal.aborted && currentPage.current === page)
             setTransactionsLoading(false);
         });
-    }, 250);
+    }, 300);
     return () => {
       clearTimeout(id);
       controller.abort();
@@ -477,7 +502,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     const requests: Promise<unknown>[] = [];
     if (["overview", "network"].includes(page))
       requests.push(
-        api<Stats>("/dashboard", options)
+        api<DashboardStats>("/dashboard", options)
           .then((s) => {
             if (!controller.signal.aborted && currentPage.current === page)
               setStats(s);
@@ -506,7 +531,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     );
     if (page === "ai")
       requests.push(
-        api("/ai/metrics", options)
+        api<ModelMetrics>("/ai/metrics", options)
           .then((m) => {
             if (!controller.signal.aborted && currentPage.current === page)
               setMetrics(m);
@@ -518,7 +543,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
       );
     if (page === "audit" && user.role === "Admin")
       requests.push(
-        api<any[]>("/audit", options)
+        api<AuditEntry[]>("/audit", options)
           .then((a) => {
             if (!controller.signal.aborted && currentPage.current === page)
               setAudit(a);
@@ -561,8 +586,8 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     setBusy(true);
     setDemoError("");
     try {
+      // Chế độ đánh giá theo chính sách hệ thống.
       const r = await post<{ count: number }>("/demo", {
-        mode: "Hybrid",
         ownerUserId: Number(demoOwner),
       });
       notify(
@@ -582,19 +607,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     const controller = new AbortController();
     exportController.current = controller;
     try {
-      const r = await fetch("/api/transactions/export", {
-        signal: controller.signal,
-        headers: {
-          Authorization: "Bearer " + sessionStorage.getItem("fs-token"),
-        },
-      });
-      if (!r.ok) throw new Error("Không thể xuất dữ liệu");
-      const u = URL.createObjectURL(await r.blob());
-      const a = document.createElement("a");
-      a.href = u;
-      a.download = "fraudshield-transactions.csv";
-      a.click();
-      URL.revokeObjectURL(u);
+      await exportTransactionsCsv(controller.signal);
     } catch (e) {
       if (!controller.signal.aborted) setError((e as Error).message);
     } finally {
@@ -787,201 +800,16 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
             </div>
           </div>
           {page === "overview" && (
-            <>
-              <div className="stats-grid">
-                {[
-                  {
-                    label: "Giao dịch đã phân tích",
-                    value: stats?.total,
-                    Icon: ArrowLeftRight,
-                    meta: "Theo lịch sử lưu trữ",
-                    tone: "blue",
-                    target: "#/transactions",
-                  },
-                  {
-                    label: "Đề xuất cho phép",
-                    value: stats?.allow,
-                    Icon: CheckCircle2,
-                    meta: "ALLOW · Theo chính sách",
-                    tone: "green",
-                    target: "#/transactions?decision=ALLOW",
-                  },
-                  {
-                    label: "Cần kiểm tra (REVIEW)",
-                    value: stats?.review,
-                    Icon: AlertTriangle,
-                    meta: "REVIEW · Theo chính sách",
-                    tone: "amber",
-                    target: "#/transactions?decision=REVIEW",
-                  },
-                  {
-                    label: "Cảnh báo đang mở",
-                    value: alertStats?.openAlerts,
-                    Icon: Clock3,
-                    meta: `${alertStats?.overdue ?? "—"} quá thời gian xử lí · gồm Waiting / Escalated`,
-                    tone: "sky",
-                    target: "#/alerts",
-                  },
-                ].map((x) => (
-                  <button
-                    type="button"
-                    className={"stat-card " + x.tone}
-                    key={x.label}
-                    onClick={() => {
-                      location.hash = x.target;
-                    }}
-                  >
-                    <div>
-                      <span>{x.label}</span>
-                      <span className={"stat-icon " + x.tone}>
-                        <x.Icon size={18} />
-                      </span>
-                    </div>
-                    <strong>
-                      {loading
-                        ? "—"
-                        : (x.value?.toLocaleString("vi-VN") ?? "—")}
-                    </strong>
-                    <small>
-                      {x.meta} <span aria-hidden="true">→</span>
-                    </small>
-                  </button>
-                ))}
-              </div>
-              <div className="overview-grid">
-                <section className="panel">
-                  <div className="panel-heading">
-                    <div>
-                      <h2>Hoạt động giao dịch</h2>
-                      <p>
-                        Phân bố theo ngày UTC · Tối đa 10.000 bản ghi gần nhất
-                      </p>
-                    </div>
-                    <span className="subtle">
-                      {stats?.daily.length ?? "—"} ngày
-                    </span>
-                  </div>
-                  {pageDataLoading ? (
-                    <div className="empty" role="status">
-                      Đang tải hoạt động…
-                    </div>
-                  ) : pageDataError && !stats ? (
-                    <div className="empty">
-                      Không tải được hoạt động. Chọn Làm mới để thử lại.
-                    </div>
-                  ) : stats?.daily.length ? (
-                    <div className="chart">
-                      {stats.daily.slice(-10).map((d) => (
-                        <div
-                          className="chart-column"
-                          key={d.date}
-                          tabIndex={0}
-                          title={`Ngày ${d.date}: tổng ${d.total} giao dịch, ${d.flagged} có cảnh báo`}
-                          aria-label={`Ngày ${d.date}: tổng ${d.total} giao dịch, ${d.flagged} có cảnh báo`}
-                        >
-                          <div className="chart-value">{d.total}</div>
-                          <div
-                            className="bar-stack"
-                            style={{
-                              height: `${Math.max(6, (d.total / Math.max(...stats.daily.map((x) => x.total))) * 155)}px`,
-                            }}
-                          >
-                            <div
-                              style={{
-                                height: `${(d.total ? d.flagged / d.total : 0) * 100}%`,
-                              }}
-                            />
-                          </div>
-                          <span>{d.date.slice(5)}</span>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <Empty
-                      text="Chưa có hoạt động"
-                      detail="Tạo dữ liệu mô phỏng hoặc gửi giao dịch đầu tiên."
-                    />
-                  )}
-                  <div className="legend">
-                    <span>
-                      <i />
-                      Tổng giao dịch
-                    </span>
-                    <span>
-                      <i />
-                      Có cảnh báo
-                    </span>
-                  </div>
-                </section>
-                <section className="panel system-panel">
-                  <div className="panel-heading">
-                    <div>
-                      <h2>Trạng thái hệ thống</h2>
-                      <p>Các thành phần đang phục vụ</p>
-                    </div>
-                    <ShieldCheck size={21} />
-                  </div>
-                  <div className="system-row">
-                    <span>ASP.NET Core API</span>
-                    <span
-                      className={`api-health is-${apiHealth}`}
-                      role="status"
-                      aria-live="polite"
-                    >
-                      <i aria-hidden="true" />
-                      {apiHealth === "checking"
-                        ? "Đang kiểm tra…"
-                        : apiHealth === "connected"
-                          ? "Đã kết nối"
-                          : "Mất kết nối"}
-                    </span>
-                  </div>
-                  <div className="system-row">
-                    <span>Bộ luật nghiệp vụ</span>
-                    <strong>{policy ? `v${policy.version}` : "—"}</strong>
-                  </div>
-                  <div className="system-row">
-                    <span>AI inference service</span>
-                    <strong
-                      className={
-                        aiStatus === "Ready" ? "text-green" : "text-amber"
-                      }
-                    >
-                      {aiStatus}
-                    </strong>
-                  </div>
-                  <div className="system-row">
-                    <span>Độ trễ lõi trung bình</span>
-                    <strong>
-                      {stats?.averageLatencyMs.toFixed(1) ?? "—"} ms
-                    </strong>
-                  </div>
-                  <a
-                    className="legacy-block-link"
-                    href="#/transactions?decision=BLOCK"
-                  >
-                    BLOCK (chấm điểm cũ, chỉ lịch sử):{" "}
-                    {pageDataLoading || pageDataError
-                      ? "—"
-                      : (stats?.block.toLocaleString("vi-VN") ?? "—")}
-                  </a>
-                  <p className="legacy-block-note">BLOCK ≠ gian lận xác nhận</p>
-                  <details className="system-explanation">
-                    <summary>Giải thích</summary>
-                    <p className="helper">
-                      Độ trễ gồm chờ xử lý, chưa gồm lưu DB và mạng. Nhãn gian
-                      lận chỉ ghi nhận sau kiểm tra.
-                    </p>
-                  </details>
-                </section>
-              </div>
-            </>
-          )}
-          {page === "overview" && (
-            <details className="panel decision-explanation">
-              <summary>Giải thích quyết định</summary>
-              <p>BLOCK ≠ gian lận xác nhận</p>
-            </details>
+            <Overview
+              stats={stats}
+              alertStats={alertStats}
+              policy={policy}
+              aiStatus={aiStatus}
+              apiHealth={apiHealth}
+              loading={loading}
+              pageDataLoading={pageDataLoading}
+              pageDataError={pageDataError}
+            />
           )}
           {page === "alerts" && (
             <AlertQueue
@@ -1015,6 +843,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
                     </span>
                     <input
                       ref={searchInput}
+                      type="search"
                       placeholder="Tìm người dùng hoặc merchant…"
                       value={search}
                       onChange={(e) => {
@@ -1053,11 +882,20 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
                   )}
                 </div>
               )}
-              <TransactionTable
-                rows={page === "overview" ? rows.slice(0, 5) : rows}
-                onOpen={(id) => void openDetail(id)}
-              />
-              {transactionsLoading && (
+              <div
+                className={
+                  transactionsLoading && rows.length
+                    ? "is-refreshing"
+                    : undefined
+                }
+                aria-busy={transactionsLoading}
+              >
+                <TransactionTable
+                  rows={page === "overview" ? rows.slice(0, 5) : rows}
+                  onOpen={(id) => void openDetail(id)}
+                />
+              </div>
+              {transactionsLoading && !rows.length && (
                 <div className="empty" role="status">
                   <LoaderCircle className="spin" size={26} />
                   <strong>Đang tải giao dịch…</strong>
@@ -1127,92 +965,19 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
               }}
             />
           )}
-          {page === "network" && (
-            <section className="panel">
-              <div className="panel-heading">
-                <div>
-                  <h2>Thiết bị có liên kết</h2>
-                  <details>
-                    <summary>Giải thích</summary>
-                    <p>
-                      Quan hệ trong tối đa 10.000 giao dịch gần nhất. Cùng thiết
-                      bị là tín hiệu cần xác minh.
-                    </p>
-                  </details>
-                </div>
-              </div>
-              {stats?.rings.length ? (
-                stats.rings.map((r) => (
-                  <div className="ring" key={r.device}>
-                    <Network size={30} />
-                    <div>
-                      <strong>Device {r.device}…</strong>
-                      <p>{r.transactions} giao dịch</p>
-                      <div className="user-chips">
-                        {r.users.map((u) => (
-                          <a
-                            key={u}
-                            href={`#/transactions?search=${encodeURIComponent(u)}`}
-                            aria-label={`Xem giao dịch của ${u}`}
-                          >
-                            {u}
-                          </a>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                ))
-              ) : (
-                <Empty
-                  text="Chưa có nhóm liên kết"
-                  detail="Chưa có dữ liệu liên kết để hiển thị. Có thể chuẩn bị dữ liệu mô phỏng tại trang Giao dịch."
-                />
-              )}
-            </section>
+          {page === "network" && <DeviceNetwork stats={stats} />}
+          {page === "watchlist" && (
+            <WatchlistPage canManage={user.role === "Admin"} />
           )}
           {page === "ai" && (
             <AiPanel status={aiStatus} metrics={metrics} rows={rows} />
           )}
           {page === "audit" && user.role === "Admin" && (
-            <section className="panel">
-              <div className="panel-heading">
-                <h2>Lịch sử thay đổi và kiểm tra</h2>
-              </div>
-              <label className="audit-filter">
-                Lọc hành động hoặc người thực hiện
-                <input
-                  value={auditSearch}
-                  onChange={(e) => setAuditSearch(e.target.value)}
-                  placeholder="Lọc trong các sự kiện đã tải…"
-                />
-              </label>
-              {filteredAudit.map((a) => (
-                <div className="audit-row" key={a.id}>
-                  <ScrollText size={18} />
-                  <div>
-                    <strong>{a.action}</strong>
-                    <p>
-                      {a.actor} ·{" "}
-                      {a.at && !Number.isNaN(new Date(a.at).getTime())
-                        ? new Date(a.at).toLocaleString("vi-VN")
-                        : "—"}
-                    </p>
-                    <details>
-                      <summary>Chi tiết sự kiện</summary>
-                      <code>{a.details}</code>
-                    </details>
-                  </div>
-                </div>
-              ))}
-              {!pageDataLoading && !pageDataError && !filteredAudit.length && (
-                <Empty
-                  text={
-                    auditQuery ? "Không có sự kiện phù hợp" : "Chưa có sự kiện"
-                  }
-                  detail="Thay đổi luật và đánh giá giao dịch được ghi tại đây."
-                />
-              )}
-            </section>
+            <AuditLog
+              audit={audit}
+              loading={pageDataLoading}
+              error={pageDataError}
+            />
           )}
           <footer>FraudShield</footer>
         </div>
@@ -1263,7 +1028,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
       )}
       {formOpen && (
         <TransactionForm
-          mode={aiStatus === "Ready" ? "Hybrid" : "RulesOnly"}
+          canOverride={user.role === "Admin"}
           aiStatus={aiStatus}
           onBusyChange={setFormBusy}
           onClose={() => setFormOpen(false)}

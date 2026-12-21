@@ -1,0 +1,41 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "api",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": [
+        "/c",
+        "scripts\\start-api.cmd"
+      ],
+      "port": 5080
+    },
+    {
+      "name": "ai",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": [
+        "/c",
+        "scripts\\start-ai.cmd"
+      ],
+      "port": 8001
+    },
+    {
+      "name": "web",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": [
+        "/c",
+        "cd /d Front-end && npm run dev"
+      ],
+      "port": 5173
+    },
+    {
+      "name": "web-ux",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": [
+        "/c",
+        "cd /d Front-end && npx vite --port 5174 --strictPort"
+      ],
+      "port": 5174
+    }
+  ]
+}

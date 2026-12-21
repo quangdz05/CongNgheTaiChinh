@@ -7,12 +7,12 @@ namespace FraudDetectionService.Tests;
 
 public sealed class DetectionTests
 {
-    private static FeatureVector Normal(double amount = 100000) => new(amount, 0, 0, 0, 1, 1, 0, 0, 12, .1);
+    private static FeatureVector Normal(double amount = 40) => new(amount, 0, 0, 0, 1, 1, 0, 0, 12, .1);
     [Theory]
-    [InlineData(124999999, "ALLOW")]
-    [InlineData(125000000, "REVIEW")]
-    [InlineData(249999999, "REVIEW")]
-    [InlineData(250000000, "BLOCK")]
+    [InlineData(4999.99, "ALLOW")]
+    [InlineData(5000, "REVIEW")]
+    [InlineData(9999.99, "REVIEW")]
+    [InlineData(10000, "BLOCK")]
     public void AmountBoundaries(double amount, string expected)
     {
         var p = new RulePolicy();
@@ -32,7 +32,7 @@ public sealed class DetectionTests
             DeviceHash = "d",
             IpHash = "i",
             Amount = 100,
-            Country = "VN"
+            Country = "US"
         };
         var f = FeatureBuilder.Build(Tx(now), [Tx(now), Tx(now.AddSeconds(1)), Tx(now.AddHours(-25)), Tx(now.AddMinutes(-10))]);
         Assert.Equal(1, f.TransactionCount1h);
@@ -49,12 +49,12 @@ public sealed class DetectionTests
         await db.SaveChangesAsync();
         return db;
     }
-    private static TransactionRequest Request(Guid? id = null, string mode = "RulesOnly", decimal amount = 100000) => new(id, "user", amount, "VND", "shop", "grocery", "VN", "device", "192.0.2.1", DateTimeOffset.Parse("2026-01-02T12:00:00Z"), mode);
+    private static TransactionRequest Request(Guid? id = null, string mode = "RulesOnly", decimal amount = 40) => new(id, "user", amount, "USD", "shop", "grocery", "US", "device", "192.0.2.1", "card-0001", "CARD_PRESENT", false, "US", DateTimeOffset.Parse("2026-01-02T12:00:00Z"), mode);
     [Fact]
     public async Task RulesOnlyNeverCallsAiAndPersistsNullScore()
     {
         await using var db = await Db();
-        var ai = new FakeAi(new(.9, "test", "1", .6, "validation_f1_unique_scores"));
+        var ai = new FakeAi(new(.9, "test", "2", .6, "validation_f1_unique_scores"));
         var svc = new DetectionService(new FraudRepository(db), ai, new PiiHasher("test"), new());
         var r = await svc.AnalyzeAsync(Request(), default);
         Assert.Equal(0, ai.Calls);
@@ -76,9 +76,9 @@ public sealed class DetectionTests
     public async Task RuleReviewStillCallsAiAndPersistsItsThreshold()
     {
         await using var db = await Db();
-        var ai = new FakeAi(new(0, "test", "1", .6, "validation_f1_unique_scores"));
+        var ai = new FakeAi(new(0, "test", "2", .6, "validation_f1_unique_scores"));
         var svc = new DetectionService(new FraudRepository(db), ai, new PiiHasher("test"), new());
-        var r = await svc.AnalyzeAsync(Request(mode: "Hybrid", amount: 300000000), default);
+        var r = await svc.AnalyzeAsync(Request(mode: "Hybrid", amount: 12000), default);
         Assert.Equal("REVIEW", r.Decision);
         Assert.Equal(1, ai.Calls);
         Assert.Null(r.FinalScore);
@@ -95,7 +95,7 @@ public sealed class DetectionTests
         var second = await svc.AnalyzeAsync(req, default);
         Assert.Equal(first.Id, second.Id);
         Assert.Equal(1, await db.Transactions.CountAsync());
-        await Assert.ThrowsAsync<ConflictException>(() => svc.AnalyzeAsync(req with { Amount = 200000 }, default));
+        await Assert.ThrowsAsync<ConflictException>(() => svc.AnalyzeAsync(req with { Amount = 80 }, default));
     }
     [Fact]
     public async Task SnapshotKeepsRuleVersionAfterPolicyChanges()
@@ -106,7 +106,7 @@ public sealed class DetectionTests
         var r = await svc.AnalyzeAsync(Request(), default);
         var policy = await repo.PolicyAsync(default);
         // Use a detached request to exercise optimistic version checking.
-        var request = new RulePolicy { Version = policy.Version, HighAmount = 1000000 };
+        var request = new RulePolicy { Version = policy.Version, HighAmount = 400 };
         await repo.UpdatePolicyAsync(request, "admin", default);
         Assert.Equal(1, (await repo.GetAsync(r.Id, default))!.Evaluation.RuleVersion);
         Assert.Equal(2, (await repo.PolicyAsync(default)).Version);

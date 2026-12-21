@@ -227,6 +227,30 @@ namespace FraudDetectionService.Infrastructure.Persistence.Migrations
                     b.ToTable("AlertEvents");
                 });
 
+            modelBuilder.Entity("FraudDetectionService.Domain.AlertLinkedTransaction", b =>
+                {
+                    b.Property<Guid>("AlertId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("TransactionId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("LinkedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("AlertId", "TransactionId");
+
+                    b.HasIndex("TransactionId")
+                        .IsUnique();
+
+                    b.ToTable("AlertLinkedTransactions");
+                });
+
             modelBuilder.Entity("FraudDetectionService.Domain.AnalystReview", b =>
                 {
                     b.Property<Guid>("Id")
@@ -311,10 +335,10 @@ namespace FraudDetectionService.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("FraudDetectionService.Domain.Evaluation", b =>
                 {
-                    b.Property<string>("AiAssessmentJson")
+                    b.Property<Guid>("TransactionId")
                         .HasColumnType("TEXT");
 
-                    b.Property<Guid>("TransactionId")
+                    b.Property<string>("AiAssessmentJson")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("AiStatus")
@@ -322,8 +346,8 @@ namespace FraudDetectionService.Infrastructure.Persistence.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<string>("AnalysisStrategy")
-                        .ValueGeneratedOnAdd()
                         .IsRequired()
+                        .ValueGeneratedOnAdd()
                         .HasColumnType("TEXT")
                         .HasDefaultValue("LegacyScore");
 
@@ -333,6 +357,11 @@ namespace FraudDetectionService.Infrastructure.Persistence.Migrations
 
                     b.Property<long>("EvaluatedAt")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("FeatureSchemaVersion")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("FeaturesJson")
                         .IsRequired()
@@ -355,6 +384,11 @@ namespace FraudDetectionService.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("ModeSource")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("ModelVersion")
                         .HasColumnType("TEXT");
 
@@ -363,8 +397,8 @@ namespace FraudDetectionService.Infrastructure.Persistence.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<string>("RiskFindingsJson")
-                        .ValueGeneratedOnAdd()
                         .IsRequired()
+                        .ValueGeneratedOnAdd()
                         .HasColumnType("TEXT")
                         .HasDefaultValue("[]");
 
@@ -377,6 +411,59 @@ namespace FraudDetectionService.Infrastructure.Persistence.Migrations
                     b.HasKey("TransactionId");
 
                     b.ToTable("Evaluations");
+                });
+
+            modelBuilder.Entity("FraudDetectionService.Domain.FraudReport", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("AlertId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("CreatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("CreatedByUserId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("DecisionAtReport")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Notes")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Reference")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("ReportedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("TransactionId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AlertId");
+
+                    b.HasIndex("CreatedByUserId");
+
+                    b.HasIndex("TransactionId")
+                        .IsUnique();
+
+                    b.ToTable("FraudReports");
                 });
 
             modelBuilder.Entity("FraudDetectionService.Domain.RulePolicy", b =>
@@ -394,8 +481,8 @@ namespace FraudDetectionService.Infrastructure.Persistence.Migrations
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("AnalysisStrategy")
-                        .ValueGeneratedOnAdd()
                         .IsRequired()
+                        .ValueGeneratedOnAdd()
                         .HasColumnType("TEXT")
                         .HasDefaultValue("LegacyScore");
 
@@ -412,11 +499,35 @@ namespace FraudDetectionService.Infrastructure.Persistence.Migrations
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(60);
 
+                    b.Property<bool>("CardEnabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("CardTestingCount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("CardVelocityCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(6);
+
+                    b.Property<int>("CardsPerDevice")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("CnpReviewAmount")
+                        .HasColumnType("TEXT");
+
                     b.Property<decimal>("CriticalAmount")
                         .HasColumnType("TEXT");
 
                     b.Property<bool>("DeviceEnabled")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("EvaluationMode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("RulesOnly");
 
                     b.Property<decimal>("HighAmount")
                         .HasColumnType("TEXT");
@@ -471,9 +582,22 @@ namespace FraudDetectionService.Infrastructure.Persistence.Migrations
                     b.Property<decimal>("Amount")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("CardHash")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
                     b.Property<string>("Category")
                         .IsRequired()
                         .HasColumnType("TEXT");
+
+                    b.Property<string>("Channel")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("CARD_PRESENT");
 
                     b.Property<string>("Country")
                         .IsRequired()
@@ -495,6 +619,16 @@ namespace FraudDetectionService.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("MerchantCountry")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(2)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("US");
+
+                    b.Property<bool>("ThreeDsVerified")
+                        .HasColumnType("INTEGER");
+
                     b.Property<long>("Timestamp")
                         .HasColumnType("INTEGER");
 
@@ -508,6 +642,8 @@ namespace FraudDetectionService.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("Timestamp");
 
+                    b.HasIndex("CardHash", "Timestamp");
+
                     b.HasIndex("DeviceHash", "Timestamp");
 
                     b.HasIndex("IpHash", "Timestamp");
@@ -515,6 +651,72 @@ namespace FraudDetectionService.Infrastructure.Persistence.Migrations
                     b.HasIndex("UserId", "Timestamp");
 
                     b.ToTable("Transactions");
+                });
+
+            modelBuilder.Entity("FraudDetectionService.Domain.WatchlistEntry", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("CreatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("CreatedByUserId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("ExpiresAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ListType")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RevokeReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("RevokedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("RevokedByUserId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid?>("SourceAlertId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ValueHash")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedByUserId");
+
+                    b.HasIndex("RevokedByUserId");
+
+                    b.HasIndex("SourceAlertId");
+
+                    b.HasIndex("Kind", "ValueHash", "RevokedAt");
+
+                    b.ToTable("Watchlist", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Watchlist_Kind", "Kind IN ('Card','Device','CardDevice')");
+
+                            t.HasCheckConstraint("CK_Watchlist_List", "ListType IN ('Block','Trust')");
+                        });
                 });
 
             modelBuilder.Entity("FraudDetectionService.Domain.Alert", b =>
@@ -565,6 +767,21 @@ namespace FraudDetectionService.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("FraudDetectionService.Domain.AlertLinkedTransaction", b =>
+                {
+                    b.HasOne("FraudDetectionService.Domain.Alert", null)
+                        .WithMany()
+                        .HasForeignKey("AlertId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("FraudDetectionService.Domain.Transaction", null)
+                        .WithMany()
+                        .HasForeignKey("TransactionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("FraudDetectionService.Domain.AnalystReview", b =>
                 {
                     b.HasOne("FraudDetectionService.Domain.Transaction", null)
@@ -581,6 +798,45 @@ namespace FraudDetectionService.Infrastructure.Persistence.Migrations
                         .HasForeignKey("FraudDetectionService.Domain.Evaluation", "TransactionId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("FraudDetectionService.Domain.FraudReport", b =>
+                {
+                    b.HasOne("FraudDetectionService.Domain.Alert", null)
+                        .WithMany()
+                        .HasForeignKey("AlertId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("FraudDetectionService.Domain.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("FraudDetectionService.Domain.Transaction", null)
+                        .WithMany()
+                        .HasForeignKey("TransactionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("FraudDetectionService.Domain.WatchlistEntry", b =>
+                {
+                    b.HasOne("FraudDetectionService.Domain.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("FraudDetectionService.Domain.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("RevokedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("FraudDetectionService.Domain.Alert", null)
+                        .WithMany()
+                        .HasForeignKey("SourceAlertId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("FraudDetectionService.Domain.Transaction", b =>

@@ -14,11 +14,14 @@ using System.Threading.RateLimiting;
 using FraudDetectionService.Application;
 using FraudDetectionService.Domain;
 using FraudDetectionService.Infrastructure;
+using FraudDetectionService.Api.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.AspNetCore.HttpOverrides;
 
+// Thông báo mặc định của FluentValidation (khi một rule chưa có WithMessage) hiển thị bằng tiếng Việt.
+FluentValidation.ValidatorOptions.Global.LanguageManager.Culture = new System.Globalization.CultureInfo("vi");
 var builder = WebApplication.CreateBuilder(args);
 builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = 64 * 1024);
 var dev = builder.Environment.IsDevelopment();
@@ -66,6 +69,8 @@ builder.Services.AddScoped<ReviewTransactionCommandHandler>();
 builder.Services.AddScoped<UpdateRulePolicyCommandHandler>();
 builder.Services.AddScoped<RunDemoCommandHandler>();
 builder.Services.AddScoped<CompareEvaluationQueryHandler>();
+builder.Services.AddScoped<ReportFraudCommandHandler>();
+builder.Services.AddScoped<WatchlistService>();
 builder.Services.AddHttpClient<IAiClient, AiClient>(http => { http.BaseAddress = new Uri(builder.Configuration["Ai:BaseUrl"] ?? "http://127.0.0.1:8001/"); http.Timeout = TimeSpan.FromSeconds(Math.Clamp(builder.Configuration.GetValue("Ai:TimeoutSeconds", 3), 1, 30)); http.DefaultRequestHeaders.Add("X-Service-Key", aiKey); });
 builder.Services.AddHttpClient("AiWorkspace", http =>
 {
@@ -73,7 +78,14 @@ builder.Services.AddHttpClient("AiWorkspace", http =>
     http.Timeout = TimeSpan.FromSeconds(30);
     http.DefaultRequestHeaders.Add("X-Service-Key", aiKey);
 });
-builder.Services.AddControllers().AddJsonOptions(o => o.JsonSerializerOptions.PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase);
+builder.Services.AddControllers()
+    .AddJsonOptions(o =>
+    {
+        o.JsonSerializerOptions.PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase;
+        // Không trả thông báo nội bộ tiếng Anh của System.Text.Json; ValidationErrors thay bằng tiếng Việt.
+        o.AllowInputFormatterExceptionMessages = false;
+    })
+    .ConfigureApiBehaviorOptions(o => o.InvalidModelStateResponseFactory = ValidationErrors.ModelState);
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o => o.TokenValidationParameters = new() { ValidateIssuer = true, ValidIssuer = "FraudShield", ValidateAudience = true, ValidAudience = "FraudShield.Web", ValidateLifetime = true, ClockSkew = TimeSpan.FromSeconds(15), ValidateIssuerSigningKey = true, IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSecret)) });
 builder.Services.AddAuthorization(o =>
 {
@@ -95,15 +107,25 @@ app.Use(async (ctx, next) =>
     }
     catch (Exception e) when (!ctx.Response.HasStarted && e is not OperationCanceledException)
     {
-        var status = e is AlertException alertError ? alertError.Status : e is ConflictException or DbUpdateConcurrencyException ? 409 : e is ArgumentException or FluentValidation.ValidationException ? 400 : 500;
+        var status = e is AlertException alertError ? alertError.Status : e is CodedException codedError ? codedError.Status : e is ConflictException or DbUpdateConcurrencyException ? 409 : e is ArgumentException or FluentValidation.ValidationException ? 400 : 500;
         if (status == 500)
             app.Logger.LogError(e, "Request failed {TraceId}", ctx.TraceIdentifier);
         ctx.Response.StatusCode = status;
         if (status == 503) ctx.Response.Headers.RetryAfter = "1";
+        if (e is FluentValidation.ValidationException validation)
+        {
+            await ctx.Response.WriteAsJsonAsync(ValidationErrors.Body(ValidationErrors.From(validation.Errors.Select(x => ((string?)x.PropertyName, x.ErrorMessage))), ctx.TraceIdentifier));
+            return;
+        }
+        if (e is ArgumentException)
+        {
+            await ctx.Response.WriteAsJsonAsync(ValidationErrors.Body([], ctx.TraceIdentifier, e.Message));
+            return;
+        }
         await ctx.Response.WriteAsJsonAsync(new
         {
             error = status == 500 ? "Không thể hoàn tất yêu cầu." : e.Message,
-            code = e is AlertException coded ? coded.Code : status == 409 ? "CONFLICT" : status == 400 ? "VALIDATION_ERROR" : "SERVER_ERROR",
+            code = e is AlertException coded ? coded.Code : e is CodedException codedBusiness ? codedBusiness.Code : status == 409 ? "CONFLICT" : status == 400 ? ValidationErrors.Code : "SERVER_ERROR",
             traceId = ctx.TraceIdentifier
         });
     }
@@ -126,7 +148,8 @@ using (var scope = app.Services.CreateScope())
     var db = scope.ServiceProvider.GetRequiredService<FraudDbContext>();
     await db.Database.MigrateAsync();
     if (!await db.Policies.AnyAsync())
-        db.Policies.Add(new() { AnalysisStrategy = "RiskSignals", AmountEnabled = false });
+        // Môi trường mới: hạn mức vận hành 5.000 USD bật sẵn, hồ sơ cá nhân tối thiểu 5 giao dịch/30 ngày, 6 giao dịch/thẻ/giờ.
+        db.Policies.Add(new() { AnalysisStrategy = "RiskSignals", AmountEnabled = true, HighAmount = 5_000, MinimumHistory = 5, CardVelocityCount = 6 });
     if (!await db.Users.AnyAsync())
     {
         var password = builder.Configuration["Security:AdminPassword"] ?? (dev ? "Admin@123456" : throw new InvalidOperationException("Set Security:AdminPassword for initial admin."));

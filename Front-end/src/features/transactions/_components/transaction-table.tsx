@@ -3,8 +3,10 @@ import { DecisionBadge } from "../../../components/common";
 import {
   money,
   percent,
+  riskGroups,
   type TransactionSummary,
 } from "../../../shared/services/api";
+import { CardBadges } from "./card-badges";
 export function TransactionTable({
   rows,
   onOpen,
@@ -22,6 +24,7 @@ export function TransactionTable({
           <tr>
             <th scope="col">GIAO DỊCH / NGƯỜI DÙNG</th>
             <th scope="col">SỐ TIỀN</th>
+            <th scope="col">KÊNH / 3-D SECURE</th>
             <th scope="col">DẤU HIỆU / ĐÁNH GIÁ</th>
             <th scope="col">QUYẾT ĐỊNH</th>
             <th scope="col">THỜI GIAN</th>
@@ -56,7 +59,15 @@ export function TransactionTable({
                   {t.merchant} · {t.id.slice(0, 8)}
                 </small>
               </td>
-              <td className="amount">{money(t.amount)}</td>
+              <td className="amount">{money(t.amount, t.currency)}</td>
+              <td>
+                <CardBadges
+                  channel={t.channel}
+                  threeDsVerified={t.threeDsVerified}
+                  merchantCountry={t.merchantCountry}
+                  currency={t.currency}
+                />
+              </td>
               <td>
                 {t.analysisStrategy === "RiskSignals" ? (
                   <div className="risk-tags">
@@ -68,14 +79,7 @@ export function TransactionTable({
                       ),
                     ].map((g) => (
                       <span className="badge review" key={g}>
-                        {{
-                          frequency: "Tần suất",
-                          value: "Giá trị",
-                          context: "Truy cập",
-                          linkage: "Liên kết tài khoản",
-                          model: "Tín hiệu AI",
-                          data_quality: "Thiếu đánh giá AI",
-                        }[g] ?? g}
+                        {riskGroups[g] ?? g}
                       </span>
                     ))}
                     {!(t.riskFindings ?? []).some(

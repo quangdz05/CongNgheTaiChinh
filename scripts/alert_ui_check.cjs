@@ -37,7 +37,7 @@ const server = http.createServer((req, res) => {
       const response = await fetch(apiUrl+'/api'+url, { method:body ? 'POST':'GET', headers:{ Authorization:'Bearer '+token, 'Content-Type':'application/json' }, ...(body ? {body:JSON.stringify(body)} : {}) });
       const result = await response.json(); assert.equal(response.status,200,JSON.stringify(result)); return result;
     };
-    const tx = await request('/transactions', { id:crypto.randomUUID(), userId:'UI-CHECK', amount:150000000, currency:'VND', merchant:'UI investigation', category:'grocery', country:'VN', deviceId:crypto.randomUUID(), ipAddress:'192.0.2.60', timestamp:'2026-01-02T12:00:00Z', mode:'RulesOnly' });
+    const tx = await request('/transactions', { id:crypto.randomUUID(), userId:'UI-CHECK', amount:6000, currency:'USD', merchant:'UI investigation', category:'grocery', country:'US', deviceId:crypto.randomUUID(), ipAddress:'192.0.2.60', cardId:'ui-check-card', channel:'CARD_PRESENT', threeDsVerified:false, merchantCountry:'US', timestamp:'2026-01-02T12:00:00Z', mode:'RulesOnly' });
     let alert = (await request('/alerts?search='+tx.id)).items[0];
     const context = await browser.newContext({ viewport:{width:1440,height:1000} });
     const page = await context.newPage(); currentPage = page; page.on('pageerror', e => errors.push(e.message));

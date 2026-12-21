@@ -9,7 +9,13 @@ import {
 import { useState } from "react";
 import { login } from "../_services/services";
 type User = { username: string; role: string };
-export function Login({ onLogin }: { onLogin: (u: User) => void }) {
+export function Login({
+  onLogin,
+  notice,
+}: {
+  onLogin: (u: User) => void;
+  notice?: string;
+}) {
   const [name, setName] = useState(import.meta.env.DEV ? "admin" : ""),
     [password, setPassword] = useState(""),
     [error, setError] = useState(""),
@@ -71,11 +77,24 @@ export function Login({ onLogin }: { onLogin: (u: User) => void }) {
           </div>
           <h2>Chào mừng trở lại</h2>
           <p>Đăng nhập vào không gian kiểm soát rủi ro.</p>
+          {notice && (
+            <div className="notice session-notice" role="alert">
+              {notice}
+              {sessionStorage.getItem("fs-transaction-draft") && (
+                <>
+                  <br />
+                  Bản nháp giao dịch chưa gửi sẽ được khôi phục sau khi đăng
+                  nhập.
+                </>
+              )}
+            </div>
+          )}
           <label>
             Tên đăng nhập
             <input
               autoComplete="username"
               required
+              aria-describedby={error ? "login-error" : undefined}
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
@@ -90,7 +109,13 @@ export function Login({ onLogin }: { onLogin: (u: User) => void }) {
               onChange={(e) => setPassword(e.target.value)}
             />
           </label>
-          {error && <div className="error">{error}</div>}
+          <div aria-live="assertive">
+            {error && (
+              <div className="error" id="login-error" role="alert">
+                {error}
+              </div>
+            )}
+          </div>
           <button className="button primary wide" disabled={busy}>
             {busy ? "Đang đăng nhập…" : "Đăng nhập"}
             <ArrowUpRight size={17} />

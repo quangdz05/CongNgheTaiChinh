@@ -24,7 +24,7 @@ class FakeAi(BaseHTTPRequestHandler):
         req = json.loads(data)
         entered.set()
         time.sleep(delay)
-        body = json.dumps(dict(transactionId=req['transactionId'], score=.1, modelVersion='review-fake', featureSchemaVersion='1')).encode()
+        body = json.dumps(dict(transactionId=req['transactionId'], score=.1, modelVersion='review-fake', featureSchemaVersion='2', decisionThreshold=.5, thresholdMethod='validation_f1_midpoint')).encode()
         self.send_response(200); self.send_header('Content-Type','application/json'); self.end_headers(); self.wfile.write(body)
 
 def port():
@@ -53,15 +53,15 @@ def main():
                 login = c.post('/api/auth/login', json={'username':'admin','password':'Admin@123456'}); login.raise_for_status()
                 c.headers['Authorization'] = 'Bearer '+login.json()['token']
                 def req(**kwargs):
-                    return dict(id=str(uuid.uuid4()), userId=str(uuid.uuid4()), amount=100000, currency='VND', merchant='Review probe', category='grocery', country='VN', deviceId=str(uuid.uuid4()), ipAddress='2001:db8::'+':'.join([uuid.uuid4().hex[:4],uuid.uuid4().hex[:4]]), mode='RulesOnly', timestamp='2026-01-02T12:00:00Z') | kwargs
+                    return dict(id=str(uuid.uuid4()), userId=str(uuid.uuid4()), amount=40, currency='USD', merchant='Review probe', category='grocery', country='US', deviceId=str(uuid.uuid4()), ipAddress='2001:db8::'+':'.join([uuid.uuid4().hex[:4],uuid.uuid4().hex[:4]]), cardId='card-'+uuid.uuid4().hex[:12], channel='CARD_PRESENT', threeDsVerified=False, merchantCountry='US', mode='RulesOnly', timestamp='2026-01-02T12:00:00Z') | kwargs
                 def analyze(payload):
                     r=c.post('/api/transactions', json=payload); r.raise_for_status(); return r.json()
-                old = analyze(req(amount=150000000))
-                p=c.get('/api/rules').json(); p['highAmount']=200000000
+                old = analyze(req(amount=6000))
+                p=c.get('/api/rules').json(); p['highAmount']=8000
                 c.put('/api/rules', json=p).raise_for_status()
                 comparison=c.post('/api/compare/'+old['id']).json()
-                current=analyze(req(amount=150000000))
-                results['mixed_policy_comparison']={'comparisonRuleScore':comparison['ruleScore'], 'comparisonRuleDecision':comparison['ruleDecision'], 'currentPolicyAnalysisRuleScore':current['ruleScore'], 'currentPolicyAnalysisDecision':current['decision'], 'comparisonPolicyVersion':comparison['policyVersion']}
+                current=analyze(req(amount=6000))
+                results['mixed_policy_comparison']={'originalDecision':old['decision'], 'comparisonRuleScore':comparison['ruleScore'], 'comparisonRuleDecision':comparison['ruleDecision'], 'currentPolicyAnalysisRuleScore':current['ruleScore'], 'currentPolicyAnalysisDecision':current['decision'], 'comparisonPolicyVersion':comparison['policyVersion']}
                 # Ensure RulesOnly arrives while a different user's AI call holds the gate.
                 entered.clear(); delay=1.2
                 with concurrent.futures.ThreadPoolExecutor(2) as pool:
@@ -101,8 +101,12 @@ def main():
             server.shutdown(); server.server_close()
     (ROOT/'test-results/review/regression-results.json').write_text(json.dumps(results,indent=2),encoding='utf-8')
     print(json.dumps(results,indent=2))
-    assert results['mixed_policy_comparison']['comparisonRuleScore']==0
-    assert results['mixed_policy_comparison']['comparisonRuleDecision']=='ALLOW'
+    mixed=results['mixed_policy_comparison']
+    # RiskSignals has no blended rule score. The seeded 5,000 USD limit flags the 6,000 USD transaction;
+    # comparison must replay the stored policy, not the raised 8,000 USD limit used for the new transaction.
+    assert mixed['comparisonRuleScore'] is None
+    assert mixed['originalDecision']=='REVIEW' and mixed['comparisonRuleDecision']=='REVIEW'
+    assert mixed['currentPolicyAnalysisDecision']=='ALLOW'
     assert results['global_gate']['rulesOnlyWallMs']<1000
     assert not results['stable_id_replay']['differentIds']
     assert results['stable_id_replay']['firstCount24h']==results['stable_id_replay']['retryCount24h']

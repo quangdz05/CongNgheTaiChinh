@@ -1,37 +1,122 @@
 import { useEffect, useRef, useState } from "react";
-import { Badge, DecisionBadge, Empty } from "../../../components/common";
 import {
-  money,
+  Badge,
+  DecisionBadge,
+  Empty,
+  aiStatusLabel,
+} from "../../../components/common";
+import {
   api,
+  decimal,
+  localDateTime,
+  money,
   percent,
+  type ModelMetrics,
   type TransactionSummary,
 } from "../../../shared/services/api";
-import { compareTransaction } from "../_services/services";
 import {
-  HybridModelSelector,
-  PersonalDatasets,
-  RealDataModel,
-} from "./ai-workspace";
+  datasetSourceLabel,
+  featureSchemaVersion,
+  thresholdMethodLabel,
+} from "../_schema/schema";
+import { compareTransaction, type Comparison } from "../_services/services";
+import { AiAssessmentSummary } from "./ai-assessment";
+import { AlgorithmComparisonPanel } from "./algorithm-comparison";
+import { HybridModelSelector, RealDataModel } from "./ai-workspace";
+import { ConfusionMatrix, metricColumns } from "./model-report";
+import { PersonalDatasets } from "./personal-datasets";
+
+type TabKey = "native" | "algorithms" | "datasets" | "real";
+const tabs: readonly (readonly [TabKey, string])[] = [
+  ["native", "AI giao dịch thẻ"],
+  ["algorithms", "So sánh thuật toán"],
+  ["datasets", "Bộ dữ liệu của tôi"],
+  ["real", "Dữ liệu thực ULB"],
+];
+
+/** Các chỉ số mới (tùy chọn) trong metrics.json: thuật toán, bootstrap, mốc luật, độ ổn định seed, Brier. */
+function ExtraMetrics({ metrics }: { metrics: ModelMetrics }) {
+  const { bootstrap, rulesBaseline, seedStability } = metrics;
+  if (
+    !metrics.algorithm &&
+    !bootstrap &&
+    !rulesBaseline &&
+    !seedStability &&
+    metrics.brier == null
+  )
+    return null;
+  const range = (pair?: [number, number]) =>
+    pair ? `${decimal(pair[0])} – ${decimal(pair[1])}` : "—";
+  return (
+    <dl className="extra-metrics">
+      {metrics.algorithm && (
+        <div>
+          <dt>Thuật toán</dt>
+          <dd>{metrics.algorithm}</dd>
+        </div>
+      )}
+      {metrics.brier != null && (
+        <div>
+          <dt title="Sai số bình phương của điểm; thấp hơn là tốt hơn">
+            Brier (test)
+          </dt>
+          <dd>{decimal(metrics.brier)}</dd>
+        </div>
+      )}
+      {bootstrap && (
+        <div>
+          <dt>Bootstrap 95% ({bootstrap.rounds ?? "—"} lần)</dt>
+          <dd>
+            PR-AUC {range(bootstrap.prAuc95)} · F1 {range(bootstrap.f195)}
+          </dd>
+        </div>
+      )}
+      {seedStability && (
+        <div>
+          <dt>
+            Độ ổn định qua {seedStability.seeds?.length ?? "—"} seed dữ liệu
+          </dt>
+          <dd>
+            PR-AUC {decimal(seedStability.prAuc?.mean)} ±{" "}
+            {decimal(seedStability.prAuc?.std)} · F1{" "}
+            {decimal(seedStability.f1?.mean)} ± {decimal(seedStability.f1?.std)}{" "}
+            · Ngưỡng {decimal(seedStability.threshold?.mean)} ±{" "}
+            {decimal(seedStability.threshold?.std)}
+          </dd>
+        </div>
+      )}
+      {rulesBaseline && (
+        <div>
+          <dt>Mốc so sánh: chỉ dùng luật mặc định</dt>
+          <dd>
+            Precision {decimal(rulesBaseline.precision)} · Recall{" "}
+            {decimal(rulesBaseline.recall)} · F1 {decimal(rulesBaseline.f1)} ·
+            PR-AUC {decimal(rulesBaseline.prAuc)} · Tỷ lệ cần kiểm tra{" "}
+            {rulesBaseline.reviewRate == null
+              ? "—"
+              : percent(rulesBaseline.reviewRate)}
+          </dd>
+        </div>
+      )}
+    </dl>
+  );
+}
+
 export function AiPanel({
   status: initialStatus,
   metrics: initialMetrics,
   rows,
 }: {
   status: string;
-  metrics: any;
+  metrics: ModelMetrics | null;
   rows: TransactionSummary[];
 }) {
-  const [tab, setTab] = useState("native");
-  const tabs = [
-    ["native", "AI giao dịch VND"],
-    ["datasets", "Bộ dữ liệu của tôi"],
-    ["real", "Dữ liệu thực ULB"],
-  ] as const;
+  const [tab, setTab] = useState<TabKey>("native");
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const [modelRevision, setModelRevision] = useState(0);
   const [currentModel, setCurrentModel] = useState<{
     status: string;
-    metrics: any;
+    metrics: ModelMetrics | null;
   } | null>(null);
   const status = currentModel?.status ?? initialStatus;
   const metrics = currentModel ? currentModel.metrics : initialMetrics;
@@ -41,7 +126,7 @@ export function AiPanel({
     setCurrentModel({ status: "Loading", metrics: null });
     Promise.all([
       api<{ status: string }>("/ai/status", { signal: controller.signal }),
-      api<any>("/ai/metrics", { signal: controller.signal }),
+      api<ModelMetrics>("/ai/metrics", { signal: controller.signal }),
     ])
       .then(([s, m]) => {
         if (!controller.signal.aborted)
@@ -54,7 +139,7 @@ export function AiPanel({
     return () => controller.abort();
   }, [tab, modelRevision]);
   const [id, setId] = useState(""),
-    [comparison, setComparison] = useState<any>(null),
+    [comparison, setComparison] = useState<Comparison | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   return (
@@ -122,6 +207,8 @@ export function AiPanel({
       >
         {tab === "real" ? (
           <RealDataModel />
+        ) : tab === "algorithms" ? (
+          <AlgorithmComparisonPanel />
         ) : tab === "datasets" ? (
           <PersonalDatasets />
         ) : (
@@ -129,74 +216,76 @@ export function AiPanel({
             <section className="panel">
               <div className="panel-heading">
                 <div>
-                  <h2>Mô hình giao dịch VND</h2>
+                  <h2>Mô hình giao dịch thẻ</h2>
                   <p>
-                    Mô hình riêng dùng 10 đặc trưng nghiệp vụ, không phải mô
-                    hình ULB.
+                    Mô hình riêng dùng 17 đặc trưng thẻ (feature schema{" "}
+                    {metrics?.featureSchemaVersion ?? featureSchemaVersion}),
+                    không phải mô hình ULB.
                   </p>
                 </div>
-                <Badge value={status === "Ready" ? "READY" : "OFFLINE"} />
+                <Badge
+                  value={status === "Ready" ? "ready" : "offline"}
+                  label={`AI: ${aiStatusLabel(status)}`}
+                />
               </div>
               {metrics ? (
                 <>
                   <div className="model-meta">
                     <strong>{metrics.modelVersion}</strong>
-                    <span>{metrics.datasetSource}</span>
-                    <span>{metrics.trainedAt}</span>
+                    <span>{datasetSourceLabel(metrics.datasetSource)}</span>
+                    <span>
+                      Huấn luyện lúc {localDateTime(metrics.trainedAt)}
+                    </span>
                   </div>
+                  {metrics.featureSchemaVersion &&
+                    metrics.featureSchemaVersion !== featureSchemaVersion && (
+                      <p className="notice">
+                        Mô hình dùng feature schema{" "}
+                        {metrics.featureSchemaVersion}, khác schema{" "}
+                        {featureSchemaVersion} của giao dịch thẻ hiện tại.
+                      </p>
+                    )}
                   {metrics.datasetSource === "synthetic" && (
-                    <details className="notice">
-                      <summary>Giải thích</summary>
-                      Dữ liệu mô phỏng. Các số liệu không đại diện cho hiệu quả
-                      phát hiện gian lận thực tế.
-                    </details>
+                    <p className="helper">
+                      Dữ liệu mô phỏng: số liệu không đại diện hiệu quả thực tế.
+                    </p>
                   )}
                   <div className="metric-grid">
-                    {(
-                      [
-                        ["precision", "Precision"],
-                        ["recall", "Recall"],
-                        ["f1", "F1"],
-                        ["prAuc", "PR AUC (AP)"],
-                        ["rocAuc", "ROC AUC"],
-                      ] as const
-                    ).map(([k, label]) => (
+                    {metricColumns.map(([k, label]) => (
                       <div key={k}>
                         <small>{label}</small>
-                        <strong>
-                          {metrics.testMetrics?.[k]?.toFixed(3) ?? "—"}
-                        </strong>
+                        <strong>{decimal(metrics.testMetrics?.[k])}</strong>
                       </div>
                     ))}
                   </div>
-                  <h3>Confusion matrix trên tập test</h3>
-                  <div className="matrix">
-                    {["TN", "FP", "FN", "TP"].map((k, i) => (
-                      <div key={k}>
-                        <small>{k}</small>
-                        <strong>
-                          {metrics.testMetrics?.confusionMatrix?.flat()[i] ??
-                            "—"}
-                        </strong>
-                      </div>
-                    ))}
-                  </div>
+                  <ExtraMetrics metrics={metrics} />
+                  <h3>Ma trận nhầm lẫn trên tập test</h3>
+                  <ConfusionMatrix
+                    matrix={metrics.testMetrics?.confusionMatrix}
+                  />
                   <details className="ai-explanation">
                     <summary>Giải thích</summary>
                     <p className="helper">
-                      Train / validation / test: {metrics.split?.train} /{" "}
-                      {metrics.split?.validation} / {metrics.split?.test}.
-                      Ngưỡng được chọn bằng validation:{" "}
-                      {metrics.validationMetrics?.threshold ?? "—"}. Hybrid dùng
-                      luật HOẶC AI vượt ngưỡng của chính mô hình, không trộn
-                      điểm.
+                      Train / validation / test:{" "}
+                      {metrics.split?.train?.toLocaleString("vi-VN")} /{" "}
+                      {metrics.split?.validation?.toLocaleString("vi-VN")} /{" "}
+                      {metrics.split?.test?.toLocaleString("vi-VN")}. Ngưỡng
+                      chọn trên validation:{" "}
+                      {decimal(metrics.validationMetrics?.threshold)} (
+                      {metrics.thresholdSelection?.method
+                        ? thresholdMethodLabel(
+                            `validation_f1_${metrics.thresholdSelection.method}`,
+                          )
+                        : "tối đa F1"}
+                      ). Hybrid yêu cầu kiểm tra khi luật HOẶC AI vượt ngưỡng
+                      của chính mô hình, không trộn điểm.
                     </p>
                   </details>
                 </>
               ) : (
                 <Empty
                   text="Chưa có mô hình sẵn sàng"
-                  detail="Huấn luyện bằng ai-service/train.py, sau đó khởi động AI API. Chế độ Rules Only vẫn hoạt động."
+                  detail="Huấn luyện bằng ai-service/train.py, sau đó khởi động AI API. Chế độ chỉ dùng luật (RulesOnly) vẫn hoạt động."
                 />
               )}
             </section>
@@ -219,7 +308,7 @@ export function AiPanel({
                 <option value="">Chọn giao dịch</option>
                 {rows.map((t) => (
                   <option value={t.id} key={t.id}>
-                    {t.userId} · {money(t.amount)}
+                    {t.userId} · {money(t.amount, t.currency)}
                   </option>
                 ))}
               </select>
@@ -240,15 +329,26 @@ export function AiPanel({
               >
                 {busy ? "Đang so sánh…" : "So sánh luật và AI"}
               </button>
-              {error && <div className="error">{error}</div>}
+              {error && (
+                <div className="error" role="alert">
+                  {error}
+                </div>
+              )}
               {comparison && (
-                <div className="compare-result">
+                <div className="compare-result" aria-live="polite">
+                  {comparison.aiStatus === "SchemaMismatch" && (
+                    <p className="notice">
+                      {comparison.message ||
+                        "Giao dịch được đánh giá bằng feature schema cũ/không phải USD; không thể chấm lại bằng mô hình hiện tại."}
+                    </p>
+                  )}
                   <p>
                     Luật:{" "}
                     <strong>
                       {comparison.analysisStrategy === "RiskSignals"
                         ? "Theo dấu hiệu đã lưu"
-                        : "Điểm luật lịch sử: " + percent(comparison.ruleScore)}
+                        : "Điểm luật lịch sử: " +
+                          percent(comparison.ruleScore ?? 0)}
                     </strong>{" "}
                     ·{" "}
                     {comparison.ruleDecision ? (
@@ -257,32 +357,29 @@ export function AiPanel({
                       "Chỉ đọc lịch sử"
                     )}
                   </p>
-                  <p>
-                    ML:{" "}
-                    <strong>
-                      {comparison.mlScore == null
-                        ? "Không khả dụng"
-                        : percent(comparison.mlScore)}
-                    </strong>
-                  </p>
-                  {comparison.aiAssessment && (
+                  {comparison.aiAssessment ? (
+                    <AiAssessmentSummary assessment={comparison.aiAssessment} />
+                  ) : (
                     <p>
-                      Ngưỡng AI lần so sánh:{" "}
+                      AI:{" "}
                       <strong>
-                        {comparison.aiAssessment.decisionThreshold}
-                      </strong>{" "}
-                      · Mô hình: {comparison.aiAssessment.modelVersion} · Phương
-                      pháp: {comparison.aiAssessment.thresholdMethod}
+                        {comparison.aiStatus === "SchemaMismatch"
+                          ? "Không chấm lại (khác feature schema/loại tiền)"
+                          : comparison.mlScore == null
+                            ? "Không khả dụng"
+                            : decimal(comparison.mlScore)}
+                      </strong>
                     </p>
                   )}
-                  {comparison.analysisStrategy === "LegacyScore" && (
-                    <p>
-                      Kết quả lịch sử:{" "}
-                      <DecisionBadge value={comparison.historicalDecision} /> ·
-                      Điểm cuối đã lưu:{" "}
-                      {percent(comparison.historicalFinalScore)}
-                    </p>
-                  )}
+                  {comparison.analysisStrategy === "LegacyScore" &&
+                    comparison.historicalDecision && (
+                      <p>
+                        Kết quả lịch sử:{" "}
+                        <DecisionBadge value={comparison.historicalDecision} />{" "}
+                        · Điểm cuối đã lưu:{" "}
+                        {percent(comparison.historicalFinalScore ?? 0)}
+                      </p>
+                    )}
                   <p>
                     Hybrid:{" "}
                     <strong>
@@ -299,7 +396,7 @@ export function AiPanel({
                       "—"
                     )}
                   </p>
-                  <small>{comparison.note}</small>
+                  {comparison.note && <small>{comparison.note}</small>}
                 </div>
               )}
             </section>

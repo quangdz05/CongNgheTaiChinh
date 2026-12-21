@@ -36,6 +36,18 @@ public sealed class AlertEventConfiguration : IEntityTypeConfiguration<AlertEven
         b.HasIndex(e => new { e.AlertId, e.HandlingEpisode }).IsUnique().HasFilter("Type = 'Escalated'");
     }
 }
+public sealed class AlertLinkedTransactionConfiguration : IEntityTypeConfiguration<AlertLinkedTransaction>
+{
+    public void Configure(EntityTypeBuilder<AlertLinkedTransaction> b)
+    {
+        b.HasKey(l => new { l.AlertId, l.TransactionId });
+        // Một giao dịch chỉ thuộc một case.
+        b.HasIndex(l => l.TransactionId).IsUnique();
+        b.Property(l => l.Reason).HasMaxLength(32);
+        b.HasOne<Alert>().WithMany().HasForeignKey(l => l.AlertId).OnDelete(DeleteBehavior.Restrict);
+        b.HasOne<Transaction>().WithMany().HasForeignKey(l => l.TransactionId).OnDelete(DeleteBehavior.Restrict);
+    }
+}
 public sealed class AlertCommandReceiptConfiguration : IEntityTypeConfiguration<AlertCommandReceipt>
 {
     public void Configure(EntityTypeBuilder<AlertCommandReceipt> b)

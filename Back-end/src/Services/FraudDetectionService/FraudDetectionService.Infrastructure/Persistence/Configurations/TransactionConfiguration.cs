@@ -13,6 +13,10 @@ public sealed class TransactionConfiguration : IEntityTypeConfiguration<Transact
         b.HasIndex(t => t.DeviceHash);
         b.HasIndex(t => new { t.DeviceHash, t.Timestamp });
         b.HasIndex(t => new { t.IpHash, t.Timestamp });
+        b.HasIndex(t => new { t.CardHash, t.Timestamp });
+        b.Property(t => t.CardHash).HasDefaultValue("");
+        b.Property(t => t.Channel).HasMaxLength(20).HasDefaultValue(CardChannels.CardPresent);
+        b.Property(t => t.MerchantCountry).HasMaxLength(2).HasDefaultValue(CardChannels.IssuerCountry);
         b.HasOne(t => t.Evaluation).WithOne().HasForeignKey<Evaluation>(e => e.TransactionId).OnDelete(DeleteBehavior.Cascade);
     }
 }

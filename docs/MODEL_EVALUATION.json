@@ -1,6 +1,8 @@
 {
-  "modelVersion": "hgb-20261030T034641Z",
-  "featureSchemaVersion": "1",
+  "modelVersion": "hgb-20261218T034123Z",
+  "algorithm": "HistGradientBoosting",
+  "algorithmKey": "hgb",
+  "featureSchemaVersion": "2",
   "featureNames": [
     "amount",
     "transactionCount1h",
@@ -11,11 +13,18 @@
     "sharedDeviceUsers",
     "sharedIpUsers",
     "hourOfDay",
-    "merchantRisk"
+    "merchantRisk",
+    "cardTxCount1h",
+    "cardSmallTxCount1h",
+    "deviceDistinctCards",
+    "isCardNotPresent",
+    "threeDsMissing",
+    "isCrossBorder",
+    "isNewMerchantForCard"
   ],
   "datasetSource": "synthetic",
-  "datasetSha256": "edf5179f8eefd15d995a3f5971d8e924e4e30fa723d2b2f1c634777dc60bab31",
-  "trainedAt": "2026-10-30T03:46:42.032421+00:00",
+  "datasetSha256": "7a029e6044ccbfa9d0ff40a4a03cf61fb1209865b4bada00df415b58e70ab0ed",
+  "trainedAt": "2026-12-18T03:41:23.842727+00:00",
   "seed": 42,
   "split": {
     "train": 3600,
@@ -23,99 +32,116 @@
     "test": 1200,
     "method": "chronological 60/20/20; equal timestamps kept together"
   },
-  "fraudRate": 0.07716666666666666,
+  "fraudRate": 0.0525,
   "validationMetrics": {
-    "precision": 0.6774193548387096,
-    "recall": 0.7078651685393258,
-    "f1": 0.6923076923076923,
-    "prAuc": 0.6391798068039392,
-    "rocAuc": 0.8711404848350004,
+    "precision": 0.7659574468085106,
+    "recall": 0.5538461538461539,
+    "f1": 0.6428571428571429,
+    "prAuc": 0.6167619888029919,
+    "rocAuc": 0.9064384954252797,
     "confusionMatrix": [
       [
-        1081,
-        30
-      ],
-      [
-        26,
-        63
-      ]
-    ],
-    "threshold": 0.6750000000000003
-  },
-  "testMetrics": {
-    "precision": 0.6568627450980392,
-    "recall": 0.7282608695652174,
-    "f1": 0.6907216494845361,
-    "prAuc": 0.5560200660415199,
-    "rocAuc": 0.8779822633809449,
-    "confusionMatrix": [
-      [
-        1073,
-        35
-      ],
-      [
-        25,
-        67
-      ]
-    ],
-    "threshold": 0.6750000000000003
-  },
-  "rulesBaseline": {
-    "precision": 0.40268456375838924,
-    "recall": 0.6521739130434783,
-    "f1": 0.4979253112033195,
-    "prAuc": 0.349711660124512,
-    "rocAuc": 0.8602505493643071,
-    "confusionMatrix": [
-      [
-        1019,
-        89
-      ],
-      [
-        32,
-        60
-      ]
-    ],
-    "threshold": 0.8
-  },
-  "hybridBlockMetrics": {
-    "precision": 0.651685393258427,
-    "recall": 0.6304347826086957,
-    "f1": 0.6408839779005525,
-    "prAuc": 0.560075611734053,
-    "rocAuc": 0.8873901271385968,
-    "confusionMatrix": [
-      [
-        1077,
-        31
-      ],
-      [
-        34,
-        58
-      ]
-    ],
-    "threshold": 0.8
-  },
-  "hybridBlockOverride": {
-    "precision": 0.4144736842105263,
-    "recall": 0.6847826086956522,
-    "f1": 0.5163934426229508,
-    "confusionMatrix": [
-      [
-        1019,
-        89
+        1124,
+        11
       ],
       [
         29,
-        63
+        36
+      ]
+    ],
+    "threshold": 0.8169065681294709,
+    "reviewRate": 0.03916666666666667
+  },
+  "testMetrics": {
+    "precision": 0.6829268292682927,
+    "recall": 0.5384615384615384,
+    "f1": 0.6021505376344086,
+    "prAuc": 0.6769120853803454,
+    "rocAuc": 0.929082350576253,
+    "confusionMatrix": [
+      [
+        1135,
+        13
+      ],
+      [
+        24,
+        28
+      ]
+    ],
+    "threshold": 0.8169065681294709,
+    "reviewRate": 0.034166666666666665
+  },
+  "thresholdSelection": {
+    "threshold": 0.8169065681294709,
+    "objective": "f1",
+    "dataset": "validation",
+    "method": "midpoint",
+    "tieBreak": "plateau_midpoint",
+    "comparison": ">=",
+    "plateau": {
+      "low": 0.8150227241087024,
+      "high": 0.8187904121502395,
+      "lowInclusive": false,
+      "highInclusive": true
+    }
+  },
+  "brier": 0.04448047154818641,
+  "bootstrap": {
+    "prAuc95": [
+      0.5620944816601889,
+      0.7889702311622646
+    ],
+    "f195": [
+      0.48271497162811,
+      0.7129442417926002
+    ],
+    "rounds": 1000
+  },
+  "rulesBaseline": {
+    "description": "max of default rule scores (features.default_rule_score); threshold chosen on validation like the model",
+    "precision": 0.13636363636363635,
+    "recall": 0.34615384615384615,
+    "f1": 0.1956521739130435,
+    "prAuc": 0.09440389203968275,
+    "rocAuc": 0.6798445456982044,
+    "reviewRate": 0.11,
+    "threshold": 0.725,
+    "confusionMatrix": [
+      [
+        1034,
+        114
+      ],
+      [
+        34,
+        18
       ]
     ]
   },
+  "featureMedians": {
+    "amount": 38.63,
+    "transactionCount1h": 0.0,
+    "transactionCount24h": 1.0,
+    "amountZScore": 0.0,
+    "isNewDevice": 1.0,
+    "isNewLocation": 0.0,
+    "sharedDeviceUsers": 0.0,
+    "sharedIpUsers": 0.0,
+    "hourOfDay": 15.0,
+    "merchantRisk": 0.1,
+    "cardTxCount1h": 0.0,
+    "cardSmallTxCount1h": 0.0,
+    "deviceDistinctCards": 0.0,
+    "isCardNotPresent": 0.0,
+    "threeDsMissing": 0.0,
+    "isCrossBorder": 0.0,
+    "isNewMerchantForCard": 1.0
+  },
   "limitations": [
     "Synthetic results do not demonstrate real-world fraud performance.",
-    "Model score is not a calibrated probability.",
+    "Model score is not a calibrated probability; brier is reported on raw scores for comparison only.",
     "Stored historical features include only earlier transactions, never labels.",
-    "ML threshold selected on validation; C# hybrid uses separately configured policy thresholds."
+    "AI threshold maximizes validation F1 and sits in the middle of its validation score gap; Hybrid reviews when rules OR AI request review. Full RiskSignals Hybrid performance is not measured by this model-only report.",
+    "Explanations replace one feature at a time with its training median; they describe the model, not causes of fraud."
   ],
   "runtime": {
     "python": "3.12.14",
@@ -144,5 +170,65 @@
     "validation_fraction": 0.1,
     "verbose": 0,
     "warm_start": false
+  },
+  "seedStability": {
+    "seeds": [
+      43,
+      44,
+      45,
+      46,
+      47
+    ],
+    "samples": 6000,
+    "f1": {
+      "mean": 0.5577501118268936,
+      "std": 0.09703067745514607,
+      "min": 0.4594594594594595,
+      "max": 0.6788990825688074
+    },
+    "prAuc": {
+      "mean": 0.6280431225224892,
+      "std": 0.1122768613510973,
+      "min": 0.4955266113948749,
+      "max": 0.7843294001784198
+    },
+    "threshold": {
+      "mean": 0.8176401936235322,
+      "std": 0.0842591555899008,
+      "min": 0.7035840255410384,
+      "max": 0.9510929155239671
+    },
+    "runs": [
+      {
+        "seed": 43,
+        "f1": 0.5,
+        "prAuc": 0.4955266113948749,
+        "threshold": 0.7619056730232197
+      },
+      {
+        "seed": 44,
+        "f1": 0.4594594594594595,
+        "prAuc": 0.5428489625351948,
+        "threshold": 0.9510929155239671
+      },
+      {
+        "seed": 45,
+        "f1": 0.4782608695652174,
+        "prAuc": 0.5816193395879992,
+        "threshold": 0.8144429964735724
+      },
+      {
+        "seed": 46,
+        "f1": 0.6788990825688074,
+        "prAuc": 0.7358912989159568,
+        "threshold": 0.857175357555863
+      },
+      {
+        "seed": 47,
+        "f1": 0.6721311475409836,
+        "prAuc": 0.7843294001784198,
+        "threshold": 0.7035840255410384
+      }
+    ]
   }
 }

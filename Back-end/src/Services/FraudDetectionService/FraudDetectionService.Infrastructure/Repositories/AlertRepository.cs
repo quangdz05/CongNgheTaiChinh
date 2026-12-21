@@ -9,8 +9,9 @@ public sealed class AlertRepository(FraudDbContext db) : IAlertRepository
 {
     public Task<Alert?> FindAsync(Guid id, CancellationToken ct) => db.Alerts.AsNoTracking().SingleOrDefaultAsync(a => a.Id == id, ct);
     public Task<AlertCommandReceipt?> ReceiptAsync(Guid id, Guid requestId, CancellationToken ct) => db.AlertCommandReceipts.AsNoTracking().SingleOrDefaultAsync(r => r.AlertId == id && r.RequestId == requestId, ct);
-    public async Task SaveAsync(Alert alert, AlertEvent entry, AlertCommandReceipt? receipt, CancellationToken ct)
+    public async Task SaveAsync(Alert alert, AlertEvent entry, AlertCommandReceipt? receipt, WatchlistChange? watchlist, CancellationToken ct)
     {
+        if (watchlist != null) await StageWatchlistAsync(watchlist, entry.At, ct);
         // Demo creation and assignment share a context that still tracks the newly created alert.
         var tracked = db.Alerts.Local.FirstOrDefault(a => a.Id == alert.Id);
         if (tracked != null && !ReferenceEquals(tracked, alert)) db.Entry(tracked).State = EntityState.Detached;
@@ -27,6 +28,44 @@ public sealed class AlertRepository(FraudDbContext db) : IAlertRepository
         catch (Exception e) when (e is SqliteException { SqliteErrorCode: 5 or 6 } || e.InnerException is SqliteException { SqliteErrorCode: 5 or 6 }) { throw new AlertException(503, "ALERT_BUSY", "Database đang bận. Hãy thử lại cùng requestId."); }
         finally { db.ChangeTracker.Clear(); }
     }
+    /// <summary>Thu hồi mục do cảnh báo sinh ra (khi mở lại) và thêm mục mới (khi đóng), bỏ qua mục trùng còn hiệu lực.</summary>
+    private async Task StageWatchlistAsync(WatchlistChange change, DateTimeOffset now, CancellationToken ct)
+    {
+        var actor = change.ActorUserId?.ToString() ?? "System";
+        if (change.RevokeFromAlert is { } source)
+            foreach (var row in await db.Watchlist.Where(w => w.SourceAlertId == source && w.RevokedAt == null).ToListAsync(ct))
+            {
+                row.RevokedAt = now; row.RevokedByUserId = change.ActorUserId; row.RevokeReason = change.RevokeReason;
+                db.Audits.Add(new AuditEntry { Actor = actor, Action = "WATCHLIST_REVOKED", At = now, Details = $"Id={row.Id};kind={row.Kind};list={row.ListType};alert={source}" });
+            }
+        foreach (var item in change.Add)
+        {
+            var duplicate = await db.Watchlist.AnyAsync(w => w.Kind == item.Kind && w.ValueHash == item.ValueHash && w.ListType == item.ListType
+                && w.RevokedAt == null && (w.ExpiresAt == null || w.ExpiresAt > now), ct);
+            if (duplicate) continue;
+            db.Watchlist.Add(item);
+            db.Audits.Add(new AuditEntry { Actor = actor, Action = "WATCHLIST_ADDED", At = now, Details = $"Id={item.Id};kind={item.Kind};list={item.ListType};alert={item.SourceAlertId}" });
+        }
+    }
+    public async Task<List<AlertCaseTransaction>> CaseTransactionsAsync(Guid alertId, CancellationToken ct)
+    {
+        var primary = from a in db.Alerts.AsNoTracking()
+                      where a.Id == alertId
+                      join t in db.Transactions on a.TransactionId equals t.Id
+                      select new { t.Id, Primary = true, Reason = "Primary", LinkedAt = (DateTimeOffset?)null, t.Amount, t.Currency, t.Merchant, t.Timestamp, t.Evaluation.Decision, t.Channel, t.CardHash, t.DeviceHash };
+        var linked = from l in db.AlertLinkedTransactions.AsNoTracking()
+                     where l.AlertId == alertId
+                     join t in db.Transactions on l.TransactionId equals t.Id
+                     select new { t.Id, Primary = false, l.Reason, LinkedAt = (DateTimeOffset?)l.LinkedAt, t.Amount, t.Currency, t.Merchant, t.Timestamp, t.Evaluation.Decision, t.Channel, t.CardHash, t.DeviceHash };
+        var rows = (await primary.ToListAsync(ct)).Concat(await linked.ToListAsync(ct)).ToList();
+        var ids = rows.Select(r => r.Id).ToList();
+        var reported = (await db.FraudReports.AsNoTracking().Where(r => ids.Contains(r.TransactionId)).Select(r => r.TransactionId).ToListAsync(ct)).ToHashSet();
+        return rows.OrderByDescending(r => r.Primary).ThenBy(r => r.Timestamp)
+            .Select(r => new AlertCaseTransaction(r.Id, r.Primary, r.Reason, r.LinkedAt, r.Amount, r.Currency, r.Merchant, r.Timestamp, r.Decision, r.Channel, r.CardHash, r.DeviceHash, reported.Contains(r.Id)))
+            .ToList();
+    }
+    public Task<List<WatchlistEntry>> WatchlistForAlertAsync(Guid alertId, CancellationToken ct) =>
+        db.Watchlist.AsNoTracking().Where(w => w.SourceAlertId == alertId).OrderByDescending(w => w.CreatedAt).ThenBy(w => w.Id).ToListAsync(ct);
     public async Task<AlertPage> ListAsync(AlertFilter f, AlertActor actor, DateTimeOffset now, CancellationToken ct)
     {
         if (f.Page is < 1 or > 100000 || f.Size is < 1 or > 100 || f.Search?.Length > 100 || (f.Status != null && f.Status != "All" && !AlertPolicy.States.Contains(f.Status)) || (f.Priority != null && !AlertPolicy.Priorities.Contains(f.Priority)))
@@ -48,16 +87,17 @@ public sealed class AlertRepository(FraudDbContext db) : IAlertRepository
                    join e in db.Evaluations on a.TransactionId equals e.TransactionId
                    join u in db.Users on a.OwnerUserId equals u.Id into owners
                    from u in owners.DefaultIfEmpty()
-                   select new { a.Id, a.TransactionId, a.Status, a.Priority, a.OwnerUserId, OwnerName = u == null ? null : u.Username, a.Resolution, a.CreatedAt, a.DueAt, a.Version, t.UserId, t.Merchant, t.Amount, t.Currency, e.Decision };
+                   select new { a.Id, a.TransactionId, a.Status, a.Priority, a.OwnerUserId, OwnerName = u == null ? null : u.Username, a.Resolution, a.CreatedAt, a.DueAt, a.Version, t.UserId, t.Merchant, t.Amount, t.Currency, e.Decision, t.Channel, t.ThreeDsVerified, t.MerchantCountry, t.Category,
+                       Linked = db.AlertLinkedTransactions.Count(l => l.AlertId == a.Id) };
         if (!string.IsNullOrWhiteSpace(f.Search))
         {
             var text = f.Search.Trim();
-            if (Guid.TryParse(text, out var id)) rows = rows.Where(r => r.Id == id || r.TransactionId == id);
+            if (Guid.TryParse(text, out var id)) rows = rows.Where(r => r.Id == id || r.TransactionId == id || db.AlertLinkedTransactions.Any(l => l.AlertId == r.Id && l.TransactionId == id));
             else rows = rows.Where(r => r.UserId.Contains(text) || r.Merchant.Contains(text));
         }
         var total = await rows.CountAsync(ct);
         var items = await rows.OrderBy(r => r.Priority).ThenBy(r => r.DueAt).ThenBy(r => r.CreatedAt).ThenBy(r => r.Id).Skip((f.Page - 1) * f.Size).Take(f.Size)
-            .Select(r => new AlertRow(r.Id, r.TransactionId, r.Status, r.Priority, r.OwnerUserId, r.OwnerName, r.Resolution, r.CreatedAt, r.DueAt, r.Version, r.UserId, r.Merchant, r.Amount, r.Currency, r.Decision)).ToListAsync(ct);
+            .Select(r => new AlertRow(r.Id, r.TransactionId, r.Status, r.Priority, r.OwnerUserId, r.OwnerName, r.Resolution, r.CreatedAt, r.DueAt, r.Version, r.UserId, r.Merchant, r.Amount, r.Currency, r.Decision, r.Channel, r.ThreeDsVerified, r.MerchantCountry, r.Category, r.Linked)).ToListAsync(ct);
         return new(items, total, f.Page, f.Size, now);
     }
     public async Task<AlertStats> StatsAsync(DateTimeOffset now, CancellationToken ct)

@@ -16,6 +16,8 @@ def isolated_artifacts(tmp_path, monkeypatch):
     monkeypatch.setattr(app, 'bundle', None)
     monkeypatch.setattr(workspace, 'DATASETS', tmp_path/'datasets')
     monkeypatch.setattr(workspace, 'ULB', tmp_path/'ulb')
+    monkeypatch.setattr(workspace, 'CARD_COMPARISON', tmp_path/'card-comparison.json')
+    monkeypatch.setattr(workspace, 'model_cache', {})
     monkeypatch.setattr(hybrid_models, 'SELECTION', tmp_path/'hybrid-selection.joblib')
     monkeypatch.setattr(hybrid_models, '_cache', None)
     monkeypatch.setattr(hybrid_models, '_stamp', None)

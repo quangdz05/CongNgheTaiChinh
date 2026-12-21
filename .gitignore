@@ -14,6 +14,7 @@ ai-service/artifacts/*
 ai-service/data/*
 !ai-service/data/.gitkeep
 .tools/
+.vs/
 test-results/
 .chart-data-*/
 .pytest_cache/

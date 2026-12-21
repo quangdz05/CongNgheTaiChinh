@@ -11,7 +11,8 @@ public static class AlertBackfill
         while (true)
         {
             var batch = await db.Transactions.AsNoTracking().Include(t => t.Evaluation)
-                .Where(t => t.Evaluation.Decision != "ALLOW" && !db.Alerts.Any(a => a.TransactionId == t.Id)).OrderBy(t => t.Id).Take(500).ToListAsync(ct);
+                .Where(t => t.Evaluation.Decision != "ALLOW" && !db.Alerts.Any(a => a.TransactionId == t.Id)
+                    && !db.AlertLinkedTransactions.Any(l => l.TransactionId == t.Id)).OrderBy(t => t.Id).Take(500).ToListAsync(ct);
             if (batch.Count == 0) break;
             var now = clock.GetUtcNow();
             foreach (var tx in batch)

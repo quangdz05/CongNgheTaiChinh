@@ -38,7 +38,7 @@ def main():
             with httpx.Client(base_url=api_url,timeout=15) as client:
                 token=client.post('/api/auth/login',json={'username':'admin','password':'Admin@123456'}).json()['token']
                 client.headers['Authorization']='Bearer '+token
-                req=dict(userId='FALLBACK-CHECK',amount=100000,currency='VND',merchant='Test',category='grocery',country='VN',deviceId='fallback-device',ipAddress='198.51.100.10',mode='Hybrid')
+                req=dict(userId='FALLBACK-CHECK',amount=40,currency='USD',merchant='Test',category='grocery',country='US',deviceId='fallback-device',ipAddress='198.51.100.10',cardId='fallback-card',channel='CARD_PRESENT',threeDsVerified=False,merchantCountry='US',mode='Hybrid')
                 response=client.post('/api/transactions',json=req);response.raise_for_status();data=response.json()
                 assert data['decision']=='REVIEW' and data['mlScore'] is None and data['aiStatus']=='UnavailableReviewFallback'
                 req['mode']='RulesOnly';req['userId']='OFFLINE-RULES';response=client.post('/api/transactions',json=req);response.raise_for_status()

@@ -300,12 +300,49 @@ export function ConfirmDialog({
     </Modal>
   );
 }
-export function Badge({ value }: { value: string }) {
+export function Badge({ value, label }: { value: string; label?: string }) {
   return (
     <span className={"badge " + value.toLowerCase()}>
-      <i />
-      {value}
+      <i aria-hidden="true" />
+      {label ?? value}
     </span>
+  );
+}
+/** Trạng thái dịch vụ AI bằng tiếng Việt (backend trả Ready / Unavailable / Loading). */
+export const aiStatusLabel = (status: string) =>
+  status === "Ready"
+    ? "Sẵn sàng"
+    : status === "Loading" || status === "Đang kiểm tra"
+      ? "Đang kiểm tra…"
+      : "Không khả dụng";
+/** Lỗi của một trường, đặt ngay dưới ô nhập; ô nhập trỏ tới id này bằng aria-describedby. */
+export function FieldError({
+  id,
+  messages,
+}: {
+  id: string;
+  messages?: string[];
+}) {
+  if (!messages?.length) return null;
+  return (
+    <small id={id} className="field-error">
+      {messages.join(" ")}
+    </small>
+  );
+}
+/** Tóm tắt lỗi theo nhãn tiếng Việt: "Dữ liệu chưa hợp lệ — Số tiền USD: …; Mã thẻ: …". */
+export function describeFieldErrors(
+  fieldErrors: Record<string, string[]>,
+  labels: Record<string, string>,
+  fallback: string,
+): string {
+  const entries = Object.entries(fieldErrors);
+  if (!entries.length) return fallback;
+  return (
+    "Dữ liệu chưa hợp lệ — " +
+    entries
+      .map(([key, messages]) => `${labels[key] ?? key}: ${messages.join(" ")}`)
+      .join("; ")
   );
 }
 export function Empty({ text, detail }: { text: string; detail: string }) {

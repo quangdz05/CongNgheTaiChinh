@@ -1,4 +1,4 @@
-import { api, post } from "../../../shared/services/api";
+import { api, post, type WatchlistEntry } from "../../../shared/services/api";
 
 export const stateLabels: Record<string, string> = {
   New: "Mới",
@@ -30,6 +30,28 @@ export type AlertRow = {
   amount: number;
   currency: string;
   decision: string;
+  channel?: string | null;
+  threeDsVerified?: boolean | null;
+  merchantCountry?: string | null;
+  category?: string | null;
+  /** Số giao dịch cùng thẻ được gom vào case (ngoài giao dịch chính). */
+  linkedTransactions?: number;
+};
+/** Giao dịch thuộc case: giao dịch chính và các giao dịch cùng thẻ được gom vào. */
+export type AlertCaseTransaction = {
+  transactionId: string;
+  primary: boolean;
+  linkReason: string;
+  linkedAt: string | null;
+  amount: number;
+  currency: string;
+  merchant: string;
+  timestamp: string;
+  decision: string;
+  channel: string;
+  cardHash: string;
+  deviceHash: string;
+  hasFraudReport: boolean;
 };
 export type Alert = {
   id: string;
@@ -59,6 +81,9 @@ export type AlertDetail = {
   ownerName: string | null;
   allowedActions: string[];
   serverNow: string;
+  transactions?: AlertCaseTransaction[] | null;
+  /** Mục chặn/tin cậy do kết luận của cảnh báo này sinh ra. */
+  watchlist?: WatchlistEntry[] | null;
 };
 export type AlertEvent = {
   id: string;

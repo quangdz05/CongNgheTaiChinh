@@ -8,6 +8,7 @@ from features import NAMES,SCHEMA
 import workspace
 import hybrid_models
 from thresholds import model_threshold
+from explain import score_and_explain
 
 ROOT=Path(__file__).resolve().parent
 bundle=None
@@ -35,7 +36,7 @@ app.include_router(workspace.router, dependencies=[Depends(verify)])
 
 class Features(BaseModel):
     model_config=ConfigDict(extra='forbid',allow_inf_nan=False)
-    amount:float=Field(gt=0,le=1e11)
+    amount:float=Field(gt=0,le=1e7)
     transactionCount1h:float=Field(ge=0)
     transactionCount24h:float=Field(ge=0)
     amountZScore:float=Field(ge=-10,le=10)
@@ -45,6 +46,13 @@ class Features(BaseModel):
     sharedIpUsers:float=Field(ge=0)
     hourOfDay:float=Field(ge=0,le=23)
     merchantRisk:float=Field(ge=0,le=1)
+    cardTxCount1h:float=Field(ge=0)
+    cardSmallTxCount1h:float=Field(ge=0)
+    deviceDistinctCards:float=Field(ge=0)
+    isCardNotPresent:float=Field(ge=0,le=1)
+    threeDsMissing:float=Field(ge=0,le=1)
+    isCrossBorder:float=Field(ge=0,le=1)
+    isNewMerchantForCard:float=Field(ge=0,le=1)
 class PredictRequest(BaseModel):
     model_config=ConfigDict(extra='forbid')
     transactionId:str=Field(min_length=1,max_length=80)
@@ -63,9 +71,9 @@ def predict(req:PredictRequest):
     model=hybrid_models.current(bundle)
     if model is None:raise HTTPException(503,'Model not loaded')
     threshold,method=prediction_threshold(model)
-    f=req.features.model_dump();score=float(model['model'].predict_proba(np.array([[f[k] for k in NAMES]]))[0,1])
+    f=req.features.model_dump();score,explanations=score_and_explain(model,f)
     if not np.isfinite(score) or not 0<=score<=1:raise HTTPException(503,'Invalid model score')
-    return dict(transactionId=req.transactionId,score=score,decisionThreshold=threshold,thresholdMethod=method,modelVersion=model['metadata']['modelVersion'],featureSchemaVersion=SCHEMA)
+    return dict(transactionId=req.transactionId,score=score,decisionThreshold=threshold,thresholdMethod=method,modelVersion=model['metadata']['modelVersion'],featureSchemaVersion=SCHEMA,explanations=explanations)
 
 def prediction_threshold(model):
     try:

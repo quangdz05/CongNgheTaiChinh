@@ -52,7 +52,7 @@ public sealed class AlertWorkflowService(IAlertRepository store, TimeProvider cl
     {
         var a = await store.FindAsync(id, ct) ?? throw new AlertException(404, "ALERT_NOT_FOUND", "Không tìm thấy cảnh báo.");
         var owner = a.OwnerUserId.HasValue ? (await store.UsersAsync(ct)).Find(u => u.Id == a.OwnerUserId)?.Username : null;
-        return new(a, owner, Allowed(a, actor), clock.GetUtcNow());
+        return new(a, owner, Allowed(a, actor), clock.GetUtcNow(), await store.CaseTransactionsAsync(id, ct), await store.WatchlistForAlertAsync(id, ct));
     }
     public async Task<AlertMutationResult> ExecuteAsync(Guid id, string command, AlertCommand request, AlertActor actor, CancellationToken ct)
     {
@@ -73,6 +73,7 @@ public sealed class AlertWorkflowService(IAlertRepository store, TimeProvider cl
         var reason = "";
         var eventType = "";
         var previousStatus = a.Status;
+        WatchlistChange? watchlist = null;
         switch (command)
         {
             case "claim":
@@ -93,6 +94,7 @@ public sealed class AlertWorkflowService(IAlertRepository store, TimeProvider cl
                 }
                 if (command == "reopen")
                 {
+                    watchlist = new([], a.Id, actor.Id, "Cảnh báo được mở lại; kết luận cũ không còn hiệu lực.");
                     a.Resolution = "Unknown"; a.ClosureReasonCode = null; a.ClosureNotes = null; a.ClosedAt = null; a.ClosedByUserId = null; a.EvidenceJson = "[]";
                     a.SlaStartedAt = now; a.BudgetMinutes = AlertPolicy.Budget(a.Priority); a.DueAt = now.AddMinutes(a.BudgetMinutes); a.EscalationEligibleAt = now;
                 }
@@ -124,7 +126,11 @@ public sealed class AlertWorkflowService(IAlertRepository store, TimeProvider cl
                     if (item is null || item.SourceType is not ("ManualInvestigation" or "InternalRecord" or "Other") || string.IsNullOrWhiteSpace(item.Reference) || item.Reference.Trim().Length > 300 || string.IsNullOrWhiteSpace(item.Description) || item.Description.Trim().Length is < 5 or > 1000 || item.CapturedAt > now || item.CapturedAt == default || item.CreatorUserId != null)
                         throw Invalid("Bằng chứng tham chiếu không hợp lệ; người tạo do server ghi.");
                 a.EvidenceJson = Serialize(evidence.Select(e => e with { Reference = e.Reference.Trim(), Description = e.Description.Trim(), CreatorUserId = actor.Id }));
-                a.Status = "Closed"; a.Resolution = expectedResolution; a.ClosureReasonCode = request.ClosureReasonCode; a.ClosureNotes = reason; a.ClosedAt = now; a.ClosedByUserId = actor.Id; eventType = "Closed"; break;
+                a.Status = "Closed"; a.Resolution = expectedResolution; a.ClosureReasonCode = request.ClosureReasonCode; a.ClosureNotes = reason; a.ClosedAt = now; a.ClosedByUserId = actor.Id; eventType = "Closed";
+                // Kết luận phải có hệ quả: gian lận → chặn thẻ/thiết bị trực tuyến; hợp lệ → tin cậy cặp thẻ+thiết bị.
+                var subjects = (await store.CaseTransactionsAsync(a.Id, ct)).Select(t => new WatchlistSubject(t.TransactionId, t.CardHash, t.DeviceHash, t.Channel));
+                watchlist = new(WatchlistPolicy.FromClosure(expectedResolution, subjects, a.Id, actor.Id, now));
+                break;
             case "notes": reason = Text(request.Notes); eventType = "NoteAdded"; break;
             default: throw Invalid("Lệnh không được hỗ trợ.");
         }
@@ -134,7 +140,7 @@ public sealed class AlertWorkflowService(IAlertRepository store, TimeProvider cl
         var snapshot = Serialize(a);
         var entry = Event(a, eventType, now, before, reason, actor.Id, request.RequestId);
         var receipt = new AlertCommandReceipt { AlertId = a.Id, RequestId = request.RequestId, ActorUserId = actor.Id, Command = command, PayloadHash = hash, ResultJson = snapshot, Version = a.Version, At = now };
-        try { await store.SaveAsync(a, entry, receipt, ct); }
+        try { await store.SaveAsync(a, entry, receipt, watchlist, ct); }
         catch (AlertException e) when (e.Status == 409)
         {
             var committed = await store.ReceiptAsync(id, request.RequestId, ct);
@@ -175,7 +181,7 @@ public sealed class AlertWorkflowService(IAlertRepository store, TimeProvider cl
             var waitingExpired = a.Status == "Waiting" && a.WaitingUntil <= now;
             a.Status = "Escalated"; a.EscalatedAt = now; a.EscalationReason = now >= a.DueAt ? "SlaBreached" : "WaitingExpired";
             a.WaitingUntil = null; a.WaitingReason = null; a.WaitingType = null; a.Version++; a.UpdatedAt = now;
-            try { await store.SaveAsync(a, Event(a, "Escalated", now, before, a.EscalationReason + (waitingExpired ? ";WaitingExpired" : "")), null, ct); }
+            try { await store.SaveAsync(a, Event(a, "Escalated", now, before, a.EscalationReason + (waitingExpired ? ";WaitingExpired" : "")), null, null, ct); }
             catch (AlertException e) when (e.Status == 409) { /* Another command committed first; re-evaluate next scan. */ }
         }
     }

@@ -13,6 +13,8 @@ import sklearn
 from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.metrics import average_precision_score, confusion_matrix, f1_score, precision_score, recall_score, roc_auc_score
 
+from thresholds import select_f1_threshold
+
 ROOT = Path(__file__).resolve().parent
 ULB_NAMES = ['Time'] + [f'V{i}' for i in range(1, 29)] + ['Amount']
 SOURCE = 'https://storage.googleapis.com/download.tensorflow.org/data/creditcard.csv'
@@ -63,8 +65,9 @@ def train(csv_path, output):
                 l2_regularization=2., early_stopping=False, class_weight='balanced', random_state=42)
     model.fit(X[:a], y[:a])
     val = model.predict_proba(X[a:b])[:, 1]
-    thresholds = np.unique(np.r_[np.arange(.01, 1., .01), .995, .999])
-    threshold = float(max(thresholds, key=lambda t: f1_score(y[a:b], val >= t, zero_division=0)))
+    # Same rule as the card model and compare_ulb.py: max validation F1, threshold in the middle of its score gap.
+    selection = select_f1_threshold(y[a:b], val)
+    threshold = selection['threshold']
     scores = model.predict_proba(X[b:])[:, 1]
     report = dict(modelVersion=datetime.now(timezone.utc).strftime('ulb-hgb-%Y%m%dT%H%M%SZ'),
         featureSchemaVersion='ulb-pca-v1', featureNames=ULB_NAMES, datasetSource='ULB real anonymized card transactions',
@@ -72,7 +75,7 @@ def train(csv_path, output):
         trainedAt=datetime.now(timezone.utc).isoformat(), seed=42, originalRows=original,
         duplicatesRemoved=original-len(frame), fraudRate=float(y.mean()),
         split=dict(train=a, validation=b-a, test=len(frame)-b, method='chronological 60/20/20; equal times kept together; exact duplicates removed'),
-        validationMetrics=evaluate(y[a:b], val, threshold), testMetrics=evaluate(y[b:], scores, threshold),
+        validationMetrics=evaluate(y[a:b], val, threshold), testMetrics=evaluate(y[b:], scores, threshold), thresholdSelection=selection,
         parameters=model.get_params(), runtime=dict(sklearn=sklearn.__version__, numpy=np.__version__),
         limitations=['Historical European card benchmark, not validation for Vietnamese transactions.',
             'PCA inputs V1..V28 cannot be reconstructed from the VND transaction form.',

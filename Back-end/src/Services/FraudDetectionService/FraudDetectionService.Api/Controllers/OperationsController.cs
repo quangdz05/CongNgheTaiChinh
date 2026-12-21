@@ -48,4 +48,4 @@ public sealed class OperationsController(IFraudRepository repository, IAiClient 
         return result == null ? NotFound() : Ok(result);
     }
 }
-public record DemoRequest(string Mode = "RulesOnly", int? OwnerUserId = null);
+public record DemoRequest(string? Mode = null, int? OwnerUserId = null);

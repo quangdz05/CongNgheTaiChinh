@@ -6,12 +6,44 @@ Content-Type: application/json
 
 {"username":"admin","password":"Admin@123456"}
 
-### Analyze RulesOnly
+### Analyze theo chế độ của chính sách (bỏ trống mode)
 POST {{base}}/api/transactions
 Authorization: Bearer {{token}}
 Content-Type: application/json
 
-{"userId":"HTTP-DEMO","amount":150000,"currency":"VND","merchant":"Demo Store","category":"grocery","country":"VN","deviceId":"DEVICE-HTTP","ipAddress":"192.0.2.10","mode":"RulesOnly"}
+{"userId":"HTTP-DEMO","amount":45.90,"currency":"USD","merchant":"Demo Store","category":"grocery","country":"US","deviceId":"DEVICE-HTTP","ipAddress":"192.0.2.10","cardId":"card-http-demo","channel":"CARD_NOT_PRESENT","threeDsVerified":true,"merchantCountry":"US"}
+
+### Admin chỉ định riêng chế độ (Analyst nhận 403 MODE_OVERRIDE_FORBIDDEN)
+POST {{base}}/api/transactions
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"userId":"HTTP-DEMO","amount":45.90,"currency":"USD","merchant":"Demo Store","category":"grocery","country":"US","deviceId":"DEVICE-HTTP","ipAddress":"192.0.2.10","cardId":"card-http-demo-2","channel":"CARD_NOT_PRESENT","threeDsVerified":true,"merchantCountry":"US","mode":"RulesOnly"}
+
+### Báo cáo gian lận đến sau (thay {id} bằng mã giao dịch)
+POST {{base}}/api/transactions/{id}/fraud-reports
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"source":"Chargeback","reference":"CB-0001","notes":"Chủ thẻ khiếu nại không thực hiện giao dịch.","reportedAt":"2026-12-21T08:00:00Z"}
+
+### Danh sách chặn/tin cậy đang hiệu lực
+GET {{base}}/api/watchlist?active=true
+Authorization: Bearer {{token}}
+
+### Admin chặn thủ công
+POST {{base}}/api/watchlist
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"kind":"Card","value":"card-http-demo","reason":"Ngân hàng phát hành báo mất thẻ.","expiresAt":null}
+
+### Thu hồi mục danh sách (thay {id})
+POST {{base}}/api/watchlist/{id}/revoke
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"reason":"Ngân hàng đã phát hành thẻ mới."}
 
 ### Dashboard
 GET {{base}}/api/dashboard

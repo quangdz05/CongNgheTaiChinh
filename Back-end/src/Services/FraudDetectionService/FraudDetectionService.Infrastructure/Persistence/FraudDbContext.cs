@@ -16,6 +16,9 @@ public sealed class FraudDbContext(DbContextOptions<FraudDbContext> options) : D
     public DbSet<Alert> Alerts => Set<Alert>();
     public DbSet<AlertEvent> AlertEvents => Set<AlertEvent>();
     public DbSet<AlertCommandReceipt> AlertCommandReceipts => Set<AlertCommandReceipt>();
+    public DbSet<AlertLinkedTransaction> AlertLinkedTransactions => Set<AlertLinkedTransaction>();
+    public DbSet<WatchlistEntry> Watchlist => Set<WatchlistEntry>();
+    public DbSet<FraudReport> FraudReports => Set<FraudReport>();
     protected override void ConfigureConventions(ModelConfigurationBuilder builder) => builder.Properties<DateTimeOffset>().HaveConversion<UtcTicksConverter>();
     protected override void OnModelCreating(ModelBuilder b) => b.ApplyConfigurationsFromAssembly(typeof(FraudDbContext).Assembly);
 }

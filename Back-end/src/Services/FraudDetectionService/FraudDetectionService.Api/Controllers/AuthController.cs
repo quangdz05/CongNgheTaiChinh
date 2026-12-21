@@ -20,4 +20,5 @@ public sealed class AuthController(LoginCommandHandler login) : ControllerBase
     }
     [HttpGet("me"), Authorize] public object Me() => new { username = User.Identity!.Name, role = User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value };
 }
-public record LoginRequest([Required, StringLength(80)] string Username, [Required, StringLength(200)] string Password);
+public record LoginRequest([Required(ErrorMessage = "Tên đăng nhập là bắt buộc."), StringLength(80, ErrorMessage = "Tên đăng nhập tối đa 80 ký tự.")] string Username,
+    [Required(ErrorMessage = "Mật khẩu là bắt buộc."), StringLength(200, ErrorMessage = "Mật khẩu tối đa 200 ký tự.")] string Password);

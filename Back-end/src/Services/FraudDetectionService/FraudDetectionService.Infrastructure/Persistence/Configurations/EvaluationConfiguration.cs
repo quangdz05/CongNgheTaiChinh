@@ -10,5 +10,7 @@ public sealed class EvaluationConfiguration : IEntityTypeConfiguration<Evaluatio
         b.HasKey(e => e.TransactionId);
         b.Property(e => e.AnalysisStrategy).HasDefaultValue("LegacyScore");
         b.Property(e => e.RiskFindingsJson).HasDefaultValue("[]");
+        b.Property(e => e.FeatureSchemaVersion).HasMaxLength(16);
+        b.Property(e => e.ModeSource).HasMaxLength(16);
     }
 }

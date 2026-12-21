@@ -20,7 +20,7 @@ public sealed class ModelThresholdTests
     [InlineData(1, 1, "REVIEW")]
     public void ModelThresholdDeterminesReview(double score, double threshold, string expected)
     {
-        var findings = RiskSignalAnalyzer.WithModel([], new(score, "test", "1", threshold, "validation_f1_unique_scores"), "Hybrid");
+        var findings = RiskSignalAnalyzer.WithModel([], new(score, "test", "2", threshold, "validation_f1_unique_scores"), "Hybrid");
         Assert.Equal(expected, RiskSignalAnalyzer.Decision(findings));
     }
 
@@ -32,7 +32,7 @@ public sealed class ModelThresholdTests
     [InlineData(1.1)]
     public void InvalidThresholdRequestsReviewWithoutModelSignal(double? threshold)
     {
-        var findings = RiskSignalAnalyzer.WithModel([], new(.1, "test", "1", threshold, "validation_f1_unique_scores"), "Hybrid");
+        var findings = RiskSignalAnalyzer.WithModel([], new(.1, "test", "2", threshold, "validation_f1_unique_scores"), "Hybrid");
         Assert.Equal("AI_UNAVAILABLE", Assert.Single(findings).Code);
         Assert.Equal("REVIEW", RiskSignalAnalyzer.Decision(findings));
     }
@@ -42,7 +42,7 @@ public sealed class ModelThresholdTests
     {
         var rules = new[] { new RiskFinding("ip", "linkage", "ip", "ip", "rule", "OBSERVE"),
             new RiskFinding("history", "data_quality", "history", "history", "data", "INFORMATION") };
-        Assert.Equal("ALLOW", RiskSignalAnalyzer.Decision(RiskSignalAnalyzer.WithModel(rules, new(.2, "test", "1", .6, "validation_f1_unique_scores"), "Hybrid")));
+        Assert.Equal("ALLOW", RiskSignalAnalyzer.Decision(RiskSignalAnalyzer.WithModel(rules, new(.2, "test", "2", .6, "validation_f1_unique_scores"), "Hybrid")));
     }
 
     [Fact]
@@ -53,23 +53,23 @@ public sealed class ModelThresholdTests
         db.Policies.Add(new() { AnalysisStrategy = "RiskSignals", AmountEnabled = false, ReviewThreshold = .1 });
         await db.SaveChangesAsync();
         var repo = new FraudRepository(db);
-        var ai = new MutableAi { Prediction = new(.5, "v1", "1", .6, "validation_f1_unique_scores") };
+        var ai = new MutableAi { Prediction = new(.5, "v1", "2", .6, "validation_f1_unique_scores") };
         var service = new DetectionService(repo, ai, new PiiHasher("test"), new());
-        var request = new TransactionRequest(Guid.NewGuid(), "user", 100000, "VND", "shop", "grocery", "VN", "device", "192.0.2.1", DateTimeOffset.Parse("2026-01-02T12:00:00Z"), "Hybrid");
+        var request = new TransactionRequest(Guid.NewGuid(), "user", 40, "USD", "shop", "grocery", "US", "device", "192.0.2.1", "card-0001", "CARD_PRESENT", false, "US", DateTimeOffset.Parse("2026-01-02T12:00:00Z"), "Hybrid");
         var first = await service.AnalyzeAsync(request, default);
         Assert.Equal("ALLOW", first.Decision); // Policy's .1 is ignored, model's .6 is used.
         Assert.DoesNotContain(first.RiskFindings, f => f.Source == "model");
         var storedJson = (await repo.GetAsync(first.Id, default))!.Evaluation.AiAssessmentJson;
         Assert.NotNull(storedJson);
         db.ChangeTracker.Clear();
-        ai.Prediction = new(.5, "v2", "1", .4, "validation_f1_unique_scores");
+        ai.Prediction = new(.5, "v2", "2", .4, "validation_f1_unique_scores");
         (await db.Policies.SingleAsync()).ReviewThreshold = .9;
         await db.SaveChangesAsync();
         var replay = await service.AnalyzeAsync(request, default);
         Assert.Equal(first.AiAssessment, replay.AiAssessment);
         Assert.Equal("ALLOW", replay.Decision);
         Assert.Equal(1, ai.Calls);
-        await Assert.ThrowsAsync<ConflictException>(() => service.AnalyzeAsync(request with { Amount = 200000 }, default));
+        await Assert.ThrowsAsync<ConflictException>(() => service.AnalyzeAsync(request with { Amount = 80 }, default));
         var comparison = JsonSerializer.SerializeToElement(await new CompareEvaluationQueryHandler(repo, ai).Handle(new(first.Id), default), DetectionService.Json);
         Assert.Equal("REVIEW", comparison.GetProperty("hybridDecision").GetString());
         Assert.Equal(.4, comparison.GetProperty("aiAssessment").GetProperty("decisionThreshold").GetDouble());
@@ -83,9 +83,9 @@ public sealed class ModelThresholdTests
         await using var db = new FraudDbContext(new DbContextOptionsBuilder<FraudDbContext>().UseSqlite("Data Source=:memory:").Options);
         await db.Database.OpenConnectionAsync(); await db.Database.EnsureCreatedAsync();
         db.Policies.Add(new() { AnalysisStrategy = "RiskSignals", AmountEnabled = false }); await db.SaveChangesAsync();
-        var ai = new MutableAi { Prediction = new(.1, "old-model", "1") };
+        var ai = new MutableAi { Prediction = new(.1, "old-model", "2") };
         var service = new DetectionService(new FraudRepository(db), ai, new PiiHasher("test"), new());
-        var request = new TransactionRequest(null, "user", 100000, "VND", "shop", "grocery", "VN", "device", "192.0.2.1", DateTimeOffset.Parse("2026-01-02T12:00:00Z"), "Hybrid");
+        var request = new TransactionRequest(null, "user", 40, "USD", "shop", "grocery", "US", "device", "192.0.2.1", "card-0001", "CARD_PRESENT", false, "US", DateTimeOffset.Parse("2026-01-02T12:00:00Z"), "Hybrid");
         var result = await service.AnalyzeAsync(request, default);
         Assert.Equal("REVIEW", result.Decision);
         Assert.Equal("UnavailableReviewFallback", result.AiStatus);
@@ -100,16 +100,16 @@ public sealed class ModelThresholdTests
         db.Policies.Add(new()); await db.SaveChangesAsync();
         var ai = new MutableAi();
         var service = new DetectionService(new FraudRepository(db), ai, new PiiHasher("test"), new());
-        var request = new TransactionRequest(null, "user", 100000, "VND", "shop", "grocery", "VN", "device", "192.0.2.1", DateTimeOffset.Parse("2026-01-02T12:00:00Z"), "Hybrid");
+        var request = new TransactionRequest(null, "user", 40, "USD", "shop", "grocery", "US", "device", "192.0.2.1", "card-0001", "CARD_PRESENT", false, "US", DateTimeOffset.Parse("2026-01-02T12:00:00Z"), "Hybrid");
         await Assert.ThrowsAsync<ConflictException>(() => service.AnalyzeAsync(request, default));
         Assert.Equal(0, ai.Calls); Assert.Equal(0, await db.Transactions.CountAsync());
         var hasher = new PiiHasher("test");
         var id = Guid.NewGuid();
         db.Transactions.Add(new Transaction { Id = id, UserId = request.UserId, Amount = request.Amount,
             Currency = request.Currency, Merchant = request.Merchant, Category = request.Category, Country = request.Country,
-            DeviceHash = hasher.Hash(request.DeviceId), IpHash = hasher.Hash(request.IpAddress), Timestamp = request.Timestamp!.Value,
+            DeviceHash = hasher.Hash(request.DeviceId), IpHash = hasher.Hash(request.IpAddress), CardHash = hasher.Hash(request.CardId), Timestamp = request.Timestamp!.Value,
             Evaluation = new Evaluation { TransactionId = id, Mode = "Hybrid", RuleScore = .7, FinalScore = .5,
-                Decision = "REVIEW", FeaturesJson = JsonSerializer.Serialize(new FeatureVector(100000, 0, 0, 0, 1, 1, 0, 0, 12, .1), DetectionService.Json) } });
+                Decision = "REVIEW", FeaturesJson = JsonSerializer.Serialize(new FeatureVector(40, 0, 0, 0, 1, 1, 0, 0, 12, .1), DetectionService.Json) } });
         await db.SaveChangesAsync(); db.ChangeTracker.Clear();
         var replay = await service.AnalyzeAsync(request with { Id = id }, default);
         Assert.Equal(.5, replay.FinalScore); Assert.Equal("REVIEW", replay.Decision);
@@ -124,7 +124,7 @@ public sealed class ModelThresholdTests
     [InlineData(",\"decisionThreshold\":0.6,\"thresholdMethod\":\"validation_f1_unique_scores\"", true)]
     public async Task HttpAdapterRequiresValidThresholdAndProvenance(string fields, bool valid)
     {
-        using var http = new HttpClient(new JsonHandler("{\"score\":0.5,\"modelVersion\":\"test\",\"featureSchemaVersion\":\"1\"" + fields + "}")) { BaseAddress = new Uri("http://test/") };
+        using var http = new HttpClient(new JsonHandler("{\"score\":0.5,\"modelVersion\":\"test\",\"featureSchemaVersion\":\"2\"" + fields + "}")) { BaseAddress = new Uri("http://test/") };
         var result = await new AiClient(http).PredictAsync(Guid.NewGuid(), new(100, 0, 0, 0, 1, 1, 0, 0, 12, .1), default);
         Assert.Equal(valid, result != null);
     }

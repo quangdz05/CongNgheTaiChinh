@@ -153,6 +153,45 @@ public sealed class AlertWorkflowTests
         Assert.Equal("AiUnavailableFallback", alert.SourceType);
     }
 
+    [Theory]
+    [InlineData("CARD_TESTING", "REVIEW", "Disabled", "P1")]
+    [InlineData("MULTI_CARD_DEVICE", "REVIEW", "Available", "P1")]
+    [InlineData("CARD_VELOCITY", "REVIEW", "UnavailableReviewFallback", "P1")]
+    [InlineData("CARD_VELOCITY", "OBSERVE", "Disabled", "P2")]
+    [InlineData("CNP_NO_3DS", "REVIEW", "Disabled", "P2")]
+    [InlineData("GEO_MISMATCH", "OBSERVE", "UnavailableReviewFallback", "P3")]
+    public void UrgentCardSignalsGetP1(string code, string action, string aiStatus, string priority)
+    {
+        var now = new Clock().Now;
+        var tx = Tx("REVIEW", aiStatus);
+        tx.Evaluation.Mode = aiStatus == "Disabled" ? "RulesOnly" : "Hybrid";
+        tx.Evaluation.AnalysisStrategy = "RiskSignals";
+        var findings = new List<RiskFinding> { new(code, "card", "Signal", "Evidence", "rule", action) };
+        if (aiStatus == "UnavailableReviewFallback") findings.Add(new("AI_UNAVAILABLE", "model", "AI unavailable", "Offline", "model", "REVIEW"));
+        tx.Evaluation.RiskFindingsJson = JsonSerializer.Serialize(findings, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        var alert = AlertPolicy.Create(tx, now);
+        Assert.Equal(priority, alert.Priority);
+        Assert.Equal(now.AddMinutes(AlertPolicy.Budget(priority)), alert.DueAt);
+        Assert.Equal(priority == "P1", alert.PriorityReason.Contains("urgent card signal " + code));
+    }
+
+    [Theory]
+    [InlineData(12000, "USD", "REVIEW", "P1")]
+    [InlineData(10000, "USD", "REVIEW", "P1")]
+    [InlineData(9999.99, "USD", "REVIEW", "P2")]
+    [InlineData(12000, "USD", "OBSERVE", "P2")]
+    [InlineData(300000000, "VND", "REVIEW", "P2")]
+    public void LargeUsdAmountWithRuleReviewGetsP1(double amount, string currency, string action, string priority)
+    {
+        var tx = Tx("REVIEW", "Disabled");
+        tx.Amount = (decimal)amount; tx.Currency = currency;
+        tx.Evaluation.Mode = "RulesOnly"; tx.Evaluation.AnalysisStrategy = "RiskSignals";
+        var findings = new List<RiskFinding> { new("BUSINESS_LIMIT", "amount", "Limit", "Evidence", "rule", action) };
+        tx.Evaluation.RiskFindingsJson = JsonSerializer.Serialize(findings, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        var alert = AlertPolicy.Create(tx, new Clock().Now);
+        Assert.Equal(priority, alert.Priority);
+        Assert.Equal(priority == "P1", alert.PriorityReason.Contains("amount >= "));
+    }
     [Fact]
     public async Task AllowNeverCreatesAlert()
     {
@@ -166,9 +205,9 @@ public sealed class AlertWorkflowTests
         await using var rig = await Rig.Create(); await using var db = rig.Open();
         db.Policies.Add(new() { AnalysisStrategy = "RiskSignals" }); await db.SaveChangesAsync();
         var detection = new DetectionService(new FraudRepository(db, rig.Clock), new OfflineAi(), new PiiHasher("test"), new EvaluationGate());
-        var req = new TransactionRequest(Guid.NewGuid(), "replay", 150000000, "VND", "shop", "grocery", "VN", "device", "192.0.2.99", DateTimeOffset.Parse("2026-01-02T12:00:00Z"), "RulesOnly");
+        var req = new TransactionRequest(Guid.NewGuid(), "replay", 6000, "USD", "shop", "grocery", "US", "device", "192.0.2.99", "card-0001", "CARD_PRESENT", false, "US", DateTimeOffset.Parse("2026-01-02T12:00:00Z"), "RulesOnly");
         for (var i = 0; i < 100; i++) Assert.Equal("REVIEW", (await detection.AnalyzeAsync(req, default)).Decision);
-        await Assert.ThrowsAsync<ConflictException>(() => detection.AnalyzeAsync(req with { Amount = 150000001 }, default));
+        await Assert.ThrowsAsync<ConflictException>(() => detection.AnalyzeAsync(req with { Amount = 6000.01m }, default));
         Assert.Equal(1, await db.Transactions.CountAsync()); Assert.Equal(1, await db.Evaluations.CountAsync()); Assert.Equal(1, await db.Alerts.CountAsync()); Assert.Equal(1, await db.AlertEvents.CountAsync());
     }
     [Fact]
@@ -421,6 +460,47 @@ public sealed class AlertWorkflowTests
         Assert.Equal(e.Decision, upgraded.Decision); Assert.Equal(e.FinalScore, upgraded.FinalScore);
         Assert.Equal("LegacyScore", upgraded.AnalysisStrategy); Assert.Equal("[]", upgraded.RiskFindingsJson);
         Assert.Null(upgraded.AiAssessmentJson);
+        Assert.Equal("1", upgraded.FeatureSchemaVersion);
         Assert.False(db.Database.HasPendingModelChanges());
+    }
+    [Theory]
+    [InlineData("500000", "2000000", "5000000", "20.00", "80.00", "200.00", true)]
+    [InlineData("5000", "10000", "5000000", "5000", "10000", "200.00", true)]
+    [InlineData("5000", "10000", "200", "5000", "10000", "200", false)]
+    public async Task UsdFixMigrationConvertsLeftoverVndAmountsAndBackfillsSchemaVersion(string high, string critical, string cnp,
+        string expectedHigh, string expectedCritical, string expectedCnp, bool migrated)
+    {
+        await using var rig = new Rig(); await using var db = rig.Open();
+        await db.GetService<IMigrator>().MigrateAsync("20261216044336_SwitchToUsd");
+        await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO Policies (Id,Version,AmountEnabled,BlockThreshold,CriticalAmount,DeviceEnabled,HighAmount,MlWeight,ReviewThreshold,SharedDeviceUsers,UnusualEnabled,UpdatedBy,VelocityCount,VelocityEnabled,AnalysisStrategy,CnpReviewAmount) VALUES (1,3,1,0.8,{critical},1,{high},0.5,0.4,3,1,'admin',10,1,'RiskSignals',{cnp})");
+        var legacy = Tx(); legacy.Currency = "VND"; legacy.Country = "VN"; legacy.MerchantCountry = "VN"; var current = Tx();
+        foreach (var (tx, features) in new[] { (legacy, "{\"amount\":1500000}"), (current, "{\"amount\":40,\"cardTxCount1h\":0}") })
+        {
+            var e = tx.Evaluation;
+            await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO Transactions (Id,UserId,Amount,Currency,Merchant,Category,Country,DeviceHash,IpHash,Timestamp,MerchantCountry,ThreeDsVerified,CardHash,Channel) VALUES ({tx.Id},{tx.UserId},{tx.Amount},{tx.Currency},{tx.Merchant},{tx.Category},{tx.Country},{tx.DeviceHash},{tx.IpHash},{tx.Timestamp.UtcTicks},{tx.MerchantCountry},0,'',{tx.Channel})");
+            await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO Evaluations (TransactionId,Mode,RuleScore,MlScore,FinalScore,Decision,AiStatus,ModelVersion,RuleVersion,MatchesJson,FeaturesJson,PolicyJson,LatencyMs,EvaluatedAt) VALUES ({tx.Id},{e.Mode},{e.RuleScore},{e.MlScore},{e.FinalScore},{e.Decision},{e.AiStatus},{e.ModelVersion},{e.RuleVersion},{e.MatchesJson},{features},{e.PolicyJson},{e.LatencyMs},{e.EvaluatedAt.UtcTicks})");
+        }
+        await db.Database.MigrateAsync();
+        Assert.False(db.Database.HasPendingModelChanges());
+        var policy = await db.Policies.AsNoTracking().SingleAsync();
+        Assert.Equal(decimal.Parse(expectedHigh, System.Globalization.CultureInfo.InvariantCulture), policy.HighAmount);
+        Assert.Equal(decimal.Parse(expectedCritical, System.Globalization.CultureInfo.InvariantCulture), policy.CriticalAmount);
+        Assert.Equal(decimal.Parse(expectedCnp, System.Globalization.CultureInfo.InvariantCulture), policy.CnpReviewAmount);
+        Assert.Equal(6, policy.CardVelocityCount);
+        Assert.Equal(migrated ? 4 : 3, policy.Version);
+        var audits = await db.Audits.AsNoTracking().Where(a => a.Action == "POLICY_MIGRATED").ToListAsync();
+        Assert.Equal(migrated ? 1 : 0, audits.Count);
+        if (migrated)
+        {
+            Assert.StartsWith("migration:", policy.UpdatedBy);
+            Assert.Contains("CnpReviewAmount 5000000 -> 200.00", audits[0].Details);
+            Assert.True(Math.Abs((audits[0].At - DateTimeOffset.UtcNow).TotalMinutes) < 5);
+        }
+        var schemas = await db.Evaluations.AsNoTracking().ToDictionaryAsync(e => e.TransactionId, e => e.FeatureSchemaVersion);
+        Assert.Equal("1", schemas[legacy.Id]);
+        Assert.Equal("2", schemas[current.Id]);
+        // Giao dịch cũ bất biến: không đổi tiền tệ, quốc gia merchant.
+        var stored = await db.Transactions.AsNoTracking().SingleAsync(t => t.Id == legacy.Id);
+        Assert.Equal("VND", stored.Currency); Assert.Equal("VN", stored.MerchantCountry);
     }
 }

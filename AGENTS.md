@@ -21,7 +21,7 @@ Sau khi sửa, chạy lệnh build/test của phần mình đã đụng tới v�
   - Quyền: `Back-end/src/Shared/Shared.Security/Permissions/FraudPermissions.cs` (Admin, Analyst).
 - `Directory.Build.props`: `Nullable` bật, `TreatWarningsAsErrors=true` → không được để warning.
 - Frontend `Front-end/src/features/{auth,transactions,rules,ai,alerts}/{_components,_services,_schema}`; HTTP client chung `Front-end/src/shared/services/api.ts`. Chỉ React state — không thêm Zustand/SWR/Yup hay thư viện mới.
-- AI: `ai-service/features.py` (feature v1), `train.py` (offline), `app.py` (chỉ suy luận). Feature C# và Python phải khớp fixture `contracts/feature-v1-fixture.json`.
+- AI: `ai-service/features.py` (feature schema 2 cho giao dịch thẻ), `train.py` (offline), `app.py` (chỉ suy luận). Feature C# và Python phải khớp fixture `contracts/feature-v2-fixture.json`.
 - Format theo `.editorconfig`; frontend có prettier.
 - Không thêm package NuGet/npm/pip mới khi bước không yêu cầu rõ.
 
@@ -31,7 +31,7 @@ Sau khi sửa, chạy lệnh build/test của phần mình đã đụng tới v�
 - `Back-end/src/Shared/**`
 - `FraudDetectionService.Api/Program.cs`, `FraudDbContext` và `Persistence/Migrations/**` (migration mới chỉ tạo khi bước yêu cầu)
 - `Front-end/src/shared/**`, `Front-end/src/App.tsx`
-- `contracts/feature-v1-fixture.json`, `ai-service/features.py`
+- `contracts/feature-v2-fixture.json`, `ai-service/features.py`
 - `.github/workflows/**`
 
 ## Quy tắc nghiệp vụ không được phá vỡ

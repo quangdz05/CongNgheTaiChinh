@@ -5,17 +5,17 @@
 - Chỉ dùng database tạm hoặc môi trường demo riêng, không dùng database thật; không nhập thông tin tài khoản hoặc thẻ thật.
 - Chạy API và web theo README; chạy thêm AI khi trình diễn Hybrid. Đăng nhập Admin bằng tài khoản của môi trường demo. Quay video dự phòng trước buổi trình diễn.
 - Kiểm tra **Luật nghiệp vụ** đang dùng `RiskSignals`. Môi trường mới có `AmountEnabled=false` (tắt kiểm tra hạn mức), chuỗi **3 giao dịch / 60 giây**, `MinimumHistory=20`, chung thiết bị **≥3 người dùng → REVIEW**, chung IP **≥5 người dùng → OBSERVE**. Đây là tham số thử nghiệm, không phải ngưỡng gian lận đã kiểm định.
-- Trước phần Hybrid, khi AI đã chạy và tải được metrics, Admin bấm **Dùng ngưỡng validation của mô hình**, rồi **Lưu phiên bản mới**. Ngưỡng validation mô hình VND hiện là **0,675**; mặc định chính sách là **0,4**. Đối chiếu giá trị hiển thị nếu mô hình đã được thay đổi.
+- Trước phần Hybrid, khi AI đã chạy và tải được metrics, Admin bấm **Dùng ngưỡng validation của mô hình**, rồi **Lưu phiên bản mới**. Ngưỡng validation lấy từ metadata của mô hình đang dùng; đối chiếu giá trị hiển thị.
 
 Với giao dịch mới, `RiskSignals` chỉ quyết định `ALLOW` hoặc `REVIEW`, không tự `BLOCK` và không cộng hoặc trộn điểm luật với điểm AI. `RulesOnly` chỉ yêu cầu kiểm tra khi có dấu hiệu luật mang hành động `REVIEW`; `OBSERVE` và `INFORMATION` riêng lẻ không tạo Alert. Trong `Hybrid`, luật **hoặc** điểm AI **≥ `reviewThreshold`** đưa giao dịch về `REVIEW`; AI lỗi cũng đưa về `REVIEW`. Mỗi giao dịch `REVIEW` tạo một Alert riêng.
 
 ## Phần 1 – RulesOnly (≈2 phút)
 
 1. Chọn `RulesOnly`, bấm **Tạo bộ demo 18 giao dịch**. Mỗi lần chạy có mã đợt riêng. Bộ demo bắt đầu lúc **12:00 UTC hôm trước**, mỗi giao dịch tiếp theo cách 10 giây; khi xem trên UI lưu ý múi giờ hiển thị.
-2. Mở **NORMAL** (150.000 VND): `ALLOW` nghĩa là chưa có cờ yêu cầu kiểm tra theo chính sách, không chứng minh giao dịch hợp lệ. `LIMITED_HISTORY` chỉ là thông tin về lịch sử ít.
+2. Mở **NORMAL** (45,90 USD): `ALLOW` nghĩa là chưa có cờ yêu cầu kiểm tra theo chính sách, không chứng minh giao dịch hợp lệ. `LIMITED_HISTORY` chỉ là thông tin về lịch sử ít.
 3. Mở **giao dịch thứ 3 của VELOCITY**, xác định theo thời gian tăng dần. Nhóm có 11 giao dịch cùng người dùng, cách nhau 10 giây; từ giao dịch thứ 3 có `RAPID_SEQUENCE → REVIEW`. Chỉ ra bằng chứng số giao dịch trong cửa sổ 60 giây, hành động yêu cầu kiểm tra và mở **Nguồn tham khảo và phạm vi áp dụng**. Đọc ghi chú thiếu lịch sử tham chiếu: chưa đủ 20 mẫu trước chuỗi, nên chưa đủ cơ sở kết luận tần suất bất thường so với hành vi cá nhân.
 4. Mở **RING-2**: bốn người dùng RING-0 đến RING-3 dùng chung thiết bị; RING-2 là người thứ ba, đạt ngưỡng `SHARED_DEVICE → REVIEW`. RING-3 cũng có dấu hiệu này. Đây là dấu hiệu cần xác minh liên kết, chưa chứng minh gian lận.
-5. Mở **HIGH** (150 triệu VND), đối chiếu **CRITICAL** (300 triệu VND). NORMAL, HIGH và CRITICAL dùng người dùng và thiết bị riêng. Khi hạn mức tắt, HIGH/CRITICAL đều là `ALLOW`, chỉ có `INFORMATION: LIMITED_HISTORY`. Tên HIGH/CRITICAL là tên mẫu demo, không phải quyết định của chính sách.
+5. Mở **HIGH** (6.000 USD), đối chiếu **CRITICAL** (12.000 USD). NORMAL, HIGH và CRITICAL dùng người dùng và thiết bị riêng. Khi hạn mức tắt, HIGH/CRITICAL đều là `ALLOW`, chỉ có `INFORMATION: LIMITED_HISTORY`. Tên HIGH/CRITICAL là tên mẫu demo, không phải quyết định của chính sách.
 
 ## Phần 2 – Quản lý Alert (≈1,5 phút)
 
@@ -29,15 +29,15 @@ Nêu hạn chế hiện tại: một chuỗi giao dịch có thể tạo nhiều
 ## Phần 3 – Luật nghiệp vụ & phân quyền (≈1 phút)
 
 1. Với Analyst, mở **Luật nghiệp vụ** để cho thấy chỉ xem, không sửa được luật.
-2. Đăng nhập lại Admin. Bật **Kiểm tra hạn mức nghiệp vụ**, đặt hạn mức **125.000.000 VND**, rồi bấm **Lưu phiên bản mới**. Có thể minh họa đổi ngưỡng AI thay cho hạn mức; thay đổi chỉ áp dụng cho giao dịch mới.
+2. Đăng nhập lại Admin. Bật **Kiểm tra hạn mức nghiệp vụ**, đặt hạn mức **5.000 USD**, rồi bấm **Lưu phiên bản mới**. Có thể minh họa đổi ngưỡng AI thay cho hạn mức; thay đổi chỉ áp dụng cho giao dịch mới.
 3. Nếu bật hạn mức rồi chạy lại bộ demo trong `RulesOnly`, HIGH và CRITICAL mới có `BUSINESS_LIMIT → REVIEW`, không tự BLOCK. Mở giao dịch của đợt cũ để đối chiếu: kết quả cũ giữ snapshot cấu hình, dấu hiệu và phiên bản chính sách tại lúc đánh giá.
 
 ## Phần 4 – Hybrid + AI (≈1,5 phút)
 
 1. Chạy AI, đăng nhập Admin và áp dụng ngưỡng validation như phần chuẩn bị. Chọn `Hybrid` cho giao dịch mới. Nếu vừa bật hạn mức ở phần 3, có thể tắt và lưu phiên bản mới để dễ quan sát tín hiệu AI riêng.
 2. Tạo giao dịch thử với nhóm merchant `crypto`, thiết bị mới, quốc gia `US`, số tiền lớn. Đây chỉ là đầu vào minh họa, không bảo đảm điểm vượt ngưỡng. Xem điểm AI thực tế: **nếu điểm ≥ ngưỡng**, có `MODEL_SIGNAL → REVIEW`; dấu hiệu luật yêu cầu kiểm tra cũng đủ để REVIEW, độc lập với điểm AI. Không mô tả các đầu vào này là luật tự BLOCK.
-3. Mở **Mô hình AI**, chọn tab **AI giao dịch VND**. Chỉ ra phiên bản, metrics, ngưỡng validation và confusion matrix trên tập test. Nêu rõ nguồn dữ liệu mô phỏng; metrics không đo hiệu quả thực tế hoặc hiệu quả của toàn bộ chính sách Hybrid.
-4. Tùy chọn: mở tab **Dữ liệu thực ULB**, giải thích đây là mô hình/schema PCA riêng, không thay mô hình VND dùng cho form giao dịch.
+3. Mở **Mô hình AI**, chọn tab **AI giao dịch thẻ**. Chỉ ra phiên bản, metrics, ngưỡng validation và confusion matrix trên tập test. Nêu rõ nguồn dữ liệu (IEEE-CIS thật đã ánh xạ sang schema 2, hoặc mô phỏng); metrics không đo hiệu quả thực tế hoặc hiệu quả của toàn bộ chính sách Hybrid.
+4. Tùy chọn: mở tab **Dữ liệu thực ULB**, giải thích đây là mô hình/schema PCA riêng, không thay mô hình schema 2 dùng cho form giao dịch.
 
 ## Phần 5 – AI lỗi (chỉ trên môi trường local)
 
