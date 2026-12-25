@@ -45,6 +45,10 @@ Content-Type: application/json
 
 {"reason":"Ngân hàng đã phát hành thẻ mới."}
 
+### Hiệu quả theo từng luật (days=0: toàn bộ)
+GET {{base}}/api/rules/effectiveness?days=90
+Authorization: Bearer {{token}}
+
 ### Dashboard
 GET {{base}}/api/dashboard
 Authorization: Bearer {{token}}

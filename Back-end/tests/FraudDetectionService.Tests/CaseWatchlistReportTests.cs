@@ -2,6 +2,7 @@ using System.Text.Json;
 using FluentValidation;
 using FraudDetectionService.Application;
 using FraudDetectionService.Application.Features.Rules.Commands;
+using FraudDetectionService.Application.Features.Rules.Queries;
 using FraudDetectionService.Application.Features.Transactions.Commands;
 using FraudDetectionService.Domain;
 using FraudDetectionService.Infrastructure;
@@ -353,6 +354,36 @@ public sealed class CaseWatchlistReportTests
         Assert.Equal((3, 3, 1, 2), (N("total"), N("aiAvailable"), N("ruleFlagged"), N("aiFlagged")));
         Assert.Equal((1, 1, 0), (N("both"), N("aiOnly"), N("ruleOnly")));
         Assert.Equal((2, 1, 2), (N("confirmedFraud"), N("fraudByRules"), N("fraudByAi")));
+    }
+
+    // Hiệu quả từng luật đọc kết luận của case cho cả giao dịch đã gom.
+
+    [Fact]
+    public async Task RuleEffectivenessUsesCaseResolutionForLinkedTransactionsAndWindow()
+    {
+        await using var rig = await Rig.Create();
+        var first = await rig.Analyze(Req("card-eff", 6000));
+        var linked = await rig.Analyze(Req("card-eff", 7000, minute: 5));
+        await rig.Analyze(Req("card-other", 40, minute: 6, user: "user-2"));
+        await rig.Close(await rig.AlertOf(first.Id), "Fraud");
+
+        await using var db = rig.Open();
+        var repo = new FraudRepository(db, rig.Clock);
+        var labelled = await repo.LabelledEvaluationsAsync(null, default);
+        Assert.Equal(3, labelled.Count);
+        Assert.All(labelled.Where(l => l.TransactionId == first.Id || l.TransactionId == linked.Id), l => Assert.Equal(("Closed", "Fraud"), (l.AlertStatus, l.Resolution)));
+        Assert.Null(labelled.Single(l => l.TransactionId != first.Id && l.TransactionId != linked.Id).AlertStatus);
+
+        var handler = new RuleEffectivenessQueryHandler(repo, rig.Clock);
+        var report = await handler.Handle(new(30), default);
+        var limit = Assert.Single(report.Rules, r => r.Code == "BUSINESS_LIMIT");
+        Assert.Equal((2, 2, 1d), (limit.ReviewTriggers, limit.Fraud, limit.Precision!.Value));
+        Assert.Equal(2, report.ConfirmedFraud);
+
+        rig.Clock.Now = rig.Clock.Now.AddDays(60);
+        Assert.Equal(0, (await handler.Handle(new(30), default)).Evaluations);
+        Assert.Equal(3, (await handler.Handle(new(0), default)).Evaluations);
+        await Assert.ThrowsAsync<ArgumentException>(() => handler.Handle(new(-1), default));
     }
 
     // Quản trị danh sách chặn thủ công.

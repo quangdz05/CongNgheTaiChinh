@@ -3,6 +3,7 @@ using Shared.Security.Permissions;
 using FraudDetectionService.Application.Features.Rules.Commands;
 using FraudDetectionService.Application.Features.Demo.Commands;
 using FraudDetectionService.Application.Features.Ai.Queries;
+using FraudDetectionService.Application.Features.Rules.Queries;
 using FraudDetectionService.Domain;
 using FraudDetectionService.Domain.Repositories;
 using Microsoft.AspNetCore.Authorization;
@@ -10,7 +11,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace FraudDetectionService.Api.Controllers;
 
 [ApiController, Route("api"), Authorize]
-public sealed class OperationsController(IFraudRepository repository, IAiClient ai, UpdateRulePolicyCommandHandler updatePolicy, RunDemoCommandHandler demo, CompareEvaluationQueryHandler compare) : ControllerBase
+public sealed class OperationsController(IFraudRepository repository, IAiClient ai, UpdateRulePolicyCommandHandler updatePolicy, RunDemoCommandHandler demo, CompareEvaluationQueryHandler compare, RuleEffectivenessQueryHandler effectiveness) : ControllerBase
 {
     [HttpGet("dashboard")] public Task<object> Dashboard(CancellationToken ct) => repository.StatsAsync(ct);
     [HttpGet("rules")] public Task<RulePolicy> Rules(CancellationToken ct) => repository.PolicyAsync(ct);
@@ -20,6 +21,10 @@ public sealed class OperationsController(IFraudRepository repository, IAiClient 
         inputTrust = "UserProvidedDemo", reviewedOn = "2026-11-12",
         limitations = "Nguồn hỗ trợ nhóm dấu hiệu, không chứng minh các ngưỡng số hoặc xác nhận tuân thủ pháp luật. Dữ liệu thiết bị, IP, quốc gia do người dùng nhập hoặc mô phỏng; chưa xác minh độc lập."
     };
+    /// <summary>Hiệu quả từng luật đo bằng kết luận cảnh báo; days = 0 là toàn bộ.</summary>
+    [HttpGet("rules/effectiveness"), Authorize(Policy = FraudPermissions.ReviewTransactions)]
+    public Task<RuleEffectivenessReport> Effectiveness([FromQuery] int days = RuleEffectiveness.DefaultDays, CancellationToken ct = default) =>
+        effectiveness.Handle(new(days), ct);
     [HttpPut("rules"), Authorize(Policy = FraudPermissions.ManageRules)]
     public Task<RulePolicy> Update(RulePolicy policy, CancellationToken ct) => updatePolicy.Handle(new(policy, User.Identity!.Name!), ct);
     [HttpGet("audit"), Authorize(Policy = FraudPermissions.ReadAudit)] public Task<List<AuditEntry>> Audit(CancellationToken ct) => repository.AuditAsync(ct);

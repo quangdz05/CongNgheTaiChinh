@@ -45,6 +45,7 @@ import { Rules } from "./features/rules/_components/rules-form";
 import { Detail } from "./features/transactions/_components/transaction-detail";
 import { TransactionTable } from "./features/transactions/_components/transaction-table";
 import { DemoDialog } from "./features/transactions/_components/demo-dialog";
+import { RuleEffectiveness } from "./features/rules/_components/rule-effectiveness";
 import { WatchlistPage } from "./features/watchlist/_components/watchlist-page";
 import {
   TransactionForm,
@@ -965,6 +966,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
               }}
             />
           )}
+          {page === "rules" && <RuleEffectiveness />}
           {page === "network" && <DeviceNetwork stats={stats} />}
           {page === "watchlist" && (
             <WatchlistPage canManage={user.role === "Admin"} />

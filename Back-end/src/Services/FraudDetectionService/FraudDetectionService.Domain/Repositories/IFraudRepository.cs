@@ -26,4 +26,6 @@ public interface IFraudRepository
     Task<FraudReport?> FraudReportAsync(Guid transactionId, CancellationToken ct);
     /// <summary>Lưu báo cáo và gắn vào cảnh báo hiện có của giao dịch, case đang mở cùng thẻ, hoặc tạo cảnh báo mới.</summary>
     Task AddFraudReportAsync(Transaction tx, FraudReport report, string actor, CancellationToken ct);
+    /// <summary>Đánh giá RiskSignals có thời điểm giao dịch từ <paramref name="since"/> (null: toàn bộ) kèm kết luận cảnh báo, để đo hiệu quả từng luật.</summary>
+    Task<List<LabelledEvaluation>> LabelledEvaluationsAsync(DateTimeOffset? since, CancellationToken ct);
 }

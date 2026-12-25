@@ -31,6 +31,7 @@ Gốc service: `Back-end/src/Services/FraudDetectionService/`.
 | Báo cáo gian lận đến sau | `FraudDetectionService.Domain/Entities/FraudReport.cs`, `Application/Features/Transactions/Commands/ReportFraudCommand.cs` |
 | Gom case theo thẻ, số liệu hiệu quả phát hiện | `FraudDetectionService.Infrastructure/Repositories/FraudRepository.cs` (`AddAsync`, `AddFraudReportAsync`, `DetectionStatsAsync`) |
 | Mapping Watchlist/FraudReport | `FraudDetectionService.Infrastructure/Persistence/Configurations/WatchlistConfiguration.cs` |
+| Hiệu quả theo từng luật (precision, Wilson, bắt riêng) | `FraudDetectionService.Application/Features/Rules/Queries/RuleEffectivenessQuery.cs`, dữ liệu `FraudRepository.LabelledEvaluationsAsync`, UI `Front-end/src/features/rules/_components/rule-effectiveness.tsx` |
 | Sửa chính sách | `FraudDetectionService.Application/Features/Rules/Commands/UpdateRulePolicyCommand.cs` |
 | Sinh demo | `FraudDetectionService.Application/Features/Demo/Commands/RunDemoCommand.cs` |
 | So sánh luật và AI | `FraudDetectionService.Application/Features/Ai/Queries/CompareEvaluationQuery.cs` |

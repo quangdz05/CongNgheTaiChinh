@@ -345,6 +345,23 @@ public sealed class FraudRepository(FraudDbContext db, TimeProvider? clock = nul
             }
         };
     }
+    public async Task<List<LabelledEvaluation>> LabelledEvaluationsAsync(DateTimeOffset? since, CancellationToken ct)
+    {
+        var query = Transactions.AsNoTracking().Where(t => t.Evaluation.AnalysisStrategy == "RiskSignals");
+        if (since != null)
+            query = query.Where(t => t.Timestamp >= since.Value);
+        var rows = await query.Select(t => new { t.Id, t.Timestamp, t.Evaluation.Decision, t.Evaluation.Mode, t.Evaluation.RiskFindingsJson }).ToListAsync(ct);
+        // Kết luận áp dụng cho cả case: giao dịch chính và giao dịch đã gom lấy cùng trạng thái/kết luận của cảnh báo.
+        var alerts = await db.Alerts.AsNoTracking().Select(a => new { a.Id, a.TransactionId, a.Status, a.Resolution }).ToListAsync(ct);
+        var byAlert = alerts.ToDictionary(a => a.Id);
+        var labels = alerts.ToDictionary(a => a.TransactionId, a => (a.Status, a.Resolution));
+        foreach (var link in await db.AlertLinkedTransactions.AsNoTracking().Select(l => new { l.AlertId, l.TransactionId }).ToListAsync(ct))
+            if (byAlert.TryGetValue(link.AlertId, out var a))
+                labels[link.TransactionId] = (a.Status, a.Resolution);
+        return rows.Select(r => labels.TryGetValue(r.Id, out var l)
+            ? new LabelledEvaluation(r.Id, r.Timestamp, r.Decision, r.Mode, r.RiskFindingsJson, l.Status, l.Resolution)
+            : new LabelledEvaluation(r.Id, r.Timestamp, r.Decision, r.Mode, r.RiskFindingsJson, null, null)).ToList();
+    }
     public Task<AppUser?> UserAsync(string username, CancellationToken ct) => Users.AsNoTracking().SingleOrDefaultAsync(u => u.Username == username, ct);
     public Task<List<AuditEntry>> AuditAsync(CancellationToken ct) => Audits.AsNoTracking().OrderByDescending(a => a.At).Take(100).ToListAsync(ct);
 }

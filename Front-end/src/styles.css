@@ -3365,3 +3365,39 @@ tr.priority-row-p1 > td:first-child {
 .watchlist-form {
   margin-top: var(--space-5);
 }
+.effectiveness-panel {
+  margin-top: var(--space-5);
+}
+.effectiveness-body {
+  padding: 0 24px 16px;
+}
+.effectiveness-help {
+  padding-top: 16px;
+}
+.effectiveness-help ul {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  line-height: 1.7;
+}
+.effectiveness-window select {
+  max-width: 220px;
+}
+.effectiveness-badge {
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-weight: 600;
+  background: var(--c-page);
+}
+.effectiveness-badge.is-good {
+  color: var(--c-green-700, #15803d);
+  background: var(--c-green-50, #f0fdf4);
+}
+.effectiveness-badge.is-warn {
+  color: var(--c-amber-700);
+  background: var(--c-amber-50);
+}
+.effectiveness-badge.is-bad {
+  color: var(--c-rose-700);
+  background: var(--c-rose-50);
+}
